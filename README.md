@@ -20,7 +20,7 @@ NVIDIA and Intel GPUs are not supported.
 
 1. Download the latest zip from [Releases](../../releases) and extract it to a folder on an SSD.
 2. Run `VIctory Launcher.cmd`.
-3. Click `...` next to **Game folder** and pick the folder that holds your own files.
+3. Click `...` next to **Game folder** and pick the folder of your own copy of the game: the one with `game_scarlett_master.exe` and `MicrosoftGame.config` in it.
 4. Click **Warm Shaders** once and let it finish, then click **PLAY**.
 
 The launcher detects your GPU generation, VRAM, RAM and CPU threads and picks settings to match. Settings are saved to `victory.ini` next to the launcher.
@@ -30,7 +30,7 @@ The launcher detects your GPU generation, VRAM, RAM and CPU threads and picks se
 | Option | Choices | Notes |
 |---|---|---|
 | Quality | Auto, High, Medium, Low | Auto: High on 16 GB+ VRAM, Medium on 12 GB, Low below |
-| Resolution | Auto, 1080p, 1440p, 4K | Auto: 1440p on 16 GB+ VRAM, 1080p below |
+| Resolution | Auto, 1080p, 1440p, 4K | Auto: the profile's own size (Series S 1080p with FSR from 720p, Series X 4K). Another size: the game renders and lays out its HUD for it (the free VI-Ultrawide mod, downloaded once); the game's own upscaler is used then |
 | Console profile | Auto, Series X, Series S | Auto: Series X needs 32 GB RAM and 16 GB VRAM; otherwise Series S |
 | Frame rate | Locked 30, Locked 30 + Frame Gen, Uncapped (unstable) | Frame Gen uses AMD FidelityFX |
 | Ray tracing | Off, Software | Software costs performance |
@@ -68,6 +68,7 @@ A controller works as well.
 - **Stutter in new areas:** run **Warm Shaders** again. If visuals are broken after an update, use **Fix Shaders** and then **Warm Shaders**.
 - **Out of memory / exits mid-game:** set Console profile to Series S and Quality to Low, and make sure the pagefile is on an SSD and system managed.
 - **Textures load late or look wrong:** lower Quality one step; close other GPU-heavy apps.
+- **PlayStation controller does nothing:** only Xbox-type (XInput) controllers are read. Use DS4Windows with its Xbox controller emulation.
 - **Reporting a bug:** attach the `run-*.log` and `settings-*.txt` from the same launch (Logs button).
 
 ## Credits

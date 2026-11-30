@@ -913,6 +913,7 @@ fn sweep() {
             tracing::info!("list scratch since last line, by line: {}", crate::tally::top_used(10));
             tracing::info!("buffers made since last line, by line: {}", crate::tally::top_fresh(12));
         }
+        crate::shadow::card_census();
     }
     let incremental = sweep_async() && !host_pressure;
     crate::pool::room(mem, host_pressure);

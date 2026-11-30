@@ -100,7 +100,7 @@ $Base = [ordered]@{
 }
 
 # Tier: what this PC gets. Returns env overrides and a one-line summary.
-function Get-Tier($hw, $s) {
+function Get-Tier($hw, $s, [bool]$NoMod = $false) {
     $e = [ordered]@{}
     $q = $s.Quality
     if ($q -eq 'Auto') { $q = if ($hw.VramGB -ge 16) { 'High' } elseif ($hw.VramGB -ge 12) { 'Medium' } else { 'Low' } }
@@ -125,6 +125,9 @@ function Get-Tier($hw, $s) {
     $e.VICTORY_LIST_IDLE_MOST = 128; $e.VICTORY_LIST_IDLE_TRIM_S = 30
     $e.VICTORY_LATE_WAIT_LISTS = 128; $e.VICTORY_SNAPSHOT_POOL = 24; $e.VICTORY_STAGING_MAX_MB = 96
     $e.VICTORY_STAGING_IDLE_MS = 1000; $e.VICTORY_WINDOW_IDLE_MS = 2000
+    # Copies of title memory in the card's memory nothing read for 30 s go (they were kept ten minutes): beach
+    # save, RX 9070 XT, VRAM 11.7-11.8 -> 11.1 GB and 0.3 GB less RAM, fps the same (2 runs).
+    $e.VICTORY_CARD_WINDOW_IDLE_MS = 30000
     $e.VICTORY_READ_KEEP_MB = 8
     # Upload spares stay 128 MB: at 8/24 MB every frame made its upload memory anew (~330 buffers a
     # second, GBs zeroed), which cost p10 fps and slow frames and raised peak RAM, not lowered it.
@@ -138,19 +141,6 @@ function Get-Tier($hw, $s) {
     if ($t -lt 12) { $e.VICTORY_THIN_THREADS = 4; $e.VICTORY_LAND_THREADS = 2; $e.VICTORY_JOIN_PARTS = 12 }
     if ($t -le 12) { $e.VICTORY_HELPER_PRIORITY = 0; $e.VICTORY_SUBMIT_FRAMES = 1 }
 
-    $res = $s.Resolution
-    # Output size the title is told the TV has (4K render targets overflow VRAM on most cards).
-    # Auto: 1440p on 16 GB+ cards, 1080p below.
-    if ($res -eq 'Auto') { $res = if ($hw.VramGB -ge 16) { '1440p' } else { '1080p' } }
-    $e.VICTORY_DISPLAY_MODE = switch ($res) { '4K' { '3840x2160' } '1440p' { '2560x1440' } default { '1920x1080' } }
-    # Ultrawide mod on: the game is told the monitor's own size; the mod renders the game at it (with the game's
-    # own upscaler: Series S's FSR only has 1920x1080 tables, so the PC FSR and frame generation are not used).
-    if ($s.Ultrawide -ne 'Off' -and (Test-Path -LiteralPath $UwDll) -and (Test-WideScreen)) {
-        $pb = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
-        $e.VICTORY_DISPLAY_MODE = "$($pb.Width)x$($pb.Height)"
-        $e.VICTORY_ULTRAWIDE_DLL = $UwDll
-        $res = "$($pb.Width)x$($pb.Height) ultrawide"
-    }
     # Console profile: Series X (less flicker, fuller LODs) needs 32 GB RAM and a 16 GB card;
     # Series S makes the title itself use less memory (16 GB RAM PCs).
     $cp = $s.Console -replace ' \(.*$', ''
@@ -159,11 +149,37 @@ function Get-Tier($hw, $s) {
     $console = if ($cp -eq 'Series X') { 'series-x' } else { 'series-s' }
     # FSR 4K swaps in a Series X frontend: with Series S the title exits at start.
     if ($console -eq 'series-s') { $e.VICTORY_FSR_4K = '0' }
-    $res = "$res $cp"
+    # Output size. Each profile has its own: Series S 1080p (PC FSR from 720p), Series X 4K (PC FSR to 4K); the
+    # title ignores the size DXGI reports. Another size, or an ultrawide monitor, is made by the VI-Ultrawide mod
+    # (Get-ResolutionMod): the game renders at it and lays out its HUD for it, with its own upscaler (its FSR only
+    # has tables for the profile's own size, so the PC FSR and frame generation are not used then).
+    $natural = if ($console -eq 'series-x') { '4K' } else { '1080p' }
+    $pick = $s.Resolution
+    $size = $null
+    if (-not $NoMod) {
+        if ($s.Ultrawide -ne 'Off' -and (Test-WideScreen)) {
+            $pb = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+            $size = "$($pb.Width)x$($pb.Height)"
+        } elseif ($pick -in '1080p', '1440p', '4K' -and $pick -ne $natural) {
+            $size = switch ($pick) { '4K' { '3840x2160' } '1440p' { '2560x1440' } default { '1920x1080' } }
+        }
+    }
+    $custom = [bool]$size
+    if ($custom) {
+        $e.VICTORY_DISPLAY_MODE = $size
+        $e.VICTORY_ULTRAWIDE_DLL = $UwDll
+        $e.VICTORY_FSR_4K = '0'
+        $res = "$size $cp"
+    } else {
+        # (What DXGI reports, for the window: 1440p on 16 GB+ cards with Auto, as before.)
+        $dm = if ($pick -eq 'Auto') { if ($hw.VramGB -ge 16) { '1440p' } else { '1080p' } } else { $pick }
+        $e.VICTORY_DISPLAY_MODE = switch ($dm) { '4K' { '3840x2160' } '1440p' { '2560x1440' } default { '1920x1080' } }
+        $res = "$natural $cp"
+    }
 
     # Upscaler: FSR 4 (RDNA4 / RX 9000) or FSR 3.1 (any card) at the chosen quality; Off = the game's own.
     $up = ($s.Upscaler -replace ' \(.*$', '')
-    if ($up -eq 'Auto') { $up = if ($hw.Gen -eq 'RDNA4') { 'FSR 4' } else { 'FSR 3' } }
+    if ($up -eq 'Auto') { $up = if ($hw.Gen -in 'RDNA4', 'RDNA3', 'RDNA2') { 'FSR 4' } else { 'FSR 3' } }
     # FSR 4: RX 9000 always; RX 7000 / RX 6000 with a 2026 driver (AMD's INT8 FSR 4.1). The runtime asks the
     # driver and falls back to FSR 3.1 by itself when the card is not offered FSR 4 (said in the log).
     if ($up -eq 'FSR 4' -and $hw.Gen -notin 'RDNA4', 'RDNA3', 'RDNA2') { $up = 'FSR 3' }
@@ -174,10 +190,15 @@ function Get-Tier($hw, $s) {
     }
     # Frame generation needs the PC upscaler. FG 4 (ML) on RDNA2-4: the game falls back to FG 3 itself when the driver lacks it.
     $fg = ($s.FrameGen -replace ' \(.*$', '')
-    if ($fg -eq 'Auto') { $fg = if ($hw.Gen -eq 'RDNA4') { 'FSR 4 FG' } else { 'FSR 3 FG' } }   # newest the card has (FG 3 runs on any DX12 card)
+    if ($fg -eq 'Auto') { $fg = if ($hw.Gen -in 'RDNA4', 'RDNA3', 'RDNA2') { 'FSR 4 FG' } else { 'FSR 3 FG' } }   # newest the card may have (falls back to FG 3)
     if ($s.FrameRate -eq 'Locked 30 + Frame Gen' -and $fg -eq 'Off') { $fg = 'FSR 3 FG' }
     if ($fg -eq 'FSR 4 FG' -and $hw.Gen -notin 'RDNA4', 'RDNA3', 'RDNA2') { $fg = 'FSR 3 FG' }
     if ($up -eq 'Off') { $fg = 'Off' }
+    if ($custom) {
+        # The game's own upscaler at this size (see the output size above): no PC FSR, no frame generation.
+        $fg = 'Off'; $e.VICTORY_FIDELITYFX_FRAMEGEN = 0
+        $up = "game's own upscaler (PC FSR only at $natural)"
+    }
     $res = "$res, $up"
     if ($fg -ne 'Off') { $res = "$res + $fg" }
     switch ($s.FrameRate) {
@@ -256,31 +277,48 @@ function Test-WideScreen {
     $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
     $b.Width / [double]$b.Height -gt 1.85
 }
-function Set-Ultrawide($s) {
+# The mod for `$size` ("WxH"): fetched once (pinned, hash-checked) and its options file told the size. $false:
+# not there (offline, refused); the game then runs at the profile's own size.
+function Get-ResolutionMod($size) {
     # An old copy beside the exe (earlier test builds) would load too early: move it into the folder.
     $old = Join-Path $Root 'dxgi.dll'
     if ((Test-Path -LiteralPath $old) -and (Get-FileHash -LiteralPath $old -Algorithm SHA256).Hash -eq $UwSha) {
         New-Item -ItemType Directory -Force $UwDir | Out-Null
         Move-Item -LiteralPath $old -Destination $UwDll -Force
     }
-    if ($s.Ultrawide -eq 'Off' -or -not (Test-WideScreen) -or (Test-Path -LiteralPath $UwDll)) { return }
-    New-Item -ItemType Directory -Force $UwDir | Out-Null
-    $tmp = "$UwDll.download"
-    try {
-        Invoke-WebRequest -Uri $UwUrl -OutFile $tmp -UseBasicParsing -TimeoutSec 30
-        if ((Get-FileHash -LiteralPath $tmp -Algorithm SHA256).Hash -ne $UwSha) { throw 'hash mismatch' }
-        Move-Item -LiteralPath $tmp -Destination $UwDll -Force
-    } catch {
-        Remove-Item -LiteralPath $tmp -ErrorAction SilentlyContinue
-        Write-Warning "Ultrawide mod not set up ($($_.Exception.Message)); the game runs 16:9."
+    if (-not (Test-Path -LiteralPath $UwDll)) {
+        New-Item -ItemType Directory -Force $UwDir | Out-Null
+        $tmp = "$UwDll.download"
+        try {
+            Invoke-WebRequest -Uri $UwUrl -OutFile $tmp -UseBasicParsing -TimeoutSec 30
+            if ((Get-FileHash -LiteralPath $tmp -Algorithm SHA256).Hash -ne $UwSha) { throw 'hash mismatch' }
+            Move-Item -LiteralPath $tmp -Destination $UwDll -Force
+        } catch {
+            Remove-Item -LiteralPath $tmp -ErrorAction SilentlyContinue
+            Write-Warning "Resolution mod not set up ($($_.Exception.Message)); the game runs at its own size."
+            return $false
+        }
     }
+    # Its options: the size, never its own guess; everything else (FOV, HUD size) stays as the player set it.
+    $w, $h = $size -split 'x'
+    $ini = Join-Path $UwDir 'uw-options.ini'
+    $text = if (Test-Path -LiteralPath $ini) { [IO.File]::ReadAllText($ini) } else { '' }
+    foreach ($kv in @(@('auto_res', 'false'), @('res_x', $w), @('res_y', $h))) {
+        $pattern = "(?m)^[ \t]*$($kv[0])[ \t]*=.*$"
+        if ($text -match $pattern) { $text = [regex]::Replace($text, $pattern, "$($kv[0]) = $($kv[1])") }
+        else { $text += "`r`n$($kv[0]) = $($kv[1])`r`n" }
+    }
+    [IO.File]::WriteAllText($ini, $text)
+    $true
 }
 
 function Start-Game($s, $hw) {
     if (-not (Test-Ready $s)) { return }
-    Set-Ultrawide $s
     if (-not $NoGui) { Copy-OldSaves }
     $tier = Get-Tier $hw $s
+    if ($tier.Env.Contains('VICTORY_ULTRAWIDE_DLL') -and -not (Get-ResolutionMod $tier.Env.VICTORY_DISPLAY_MODE)) {
+        $tier = Get-Tier $hw $s $true
+    }
     Set-GameEnv $s $tier
     # Translate every shader and compile every pipeline earlier runs met before the game starts, so play
     # does not stutter on them. Both skip what is done (~1 s when nothing changed); after an update or a
@@ -410,17 +448,23 @@ $boxes = @{}
 $tips = New-Object Windows.Forms.ToolTip -Property @{ AutoPopDelay = 30000; InitialDelay = 300; ReshowDelay = 100 }
 $help = @{
     Console     = "Series S (Auto picks it): recommended. Steadier fps, less memory, vehicle damage and physics look right.`nSeries X: fuller detail, but heavier (often ~20 fps), uses more video memory, and damaged cars can show stretched panels.`nSwitch back to Series S if anything looks wrong."
-    Resolution  = "The size the game is told the screen has.`nOn Series X with FSR on, the PC FSR always outputs 4K and this only sets the window."
-    Upscaler    = "FSR 4 / FSR 3: the PC upscaler (sharper, needed for frame generation).`nFSR 4 runs on RX 9000, and on RX 7000 / RX 6000 with a 2026 AMD driver (slower there than FSR 3; falls back to FSR 3 if the driver does not offer it). Auto picks FSR 4 only on RX 9000.`nOff: the game's own built-in upscaler runs instead. It can ghost (trails behind moving things)."
+    Resolution  = "Auto: the profile's own size: Series S 1080p (PC FSR from 720p), Series X 4K (PC FSR to 4K).`nAnother size: the game renders and lays out its HUD for it (the free VI-Ultrawide mod, downloaded once). The game's own upscaler is used then: PC FSR and frame generation only run at the profile's own size."
+    Upscaler    = "FSR 4 / FSR 3: the PC upscaler (sharper, needed for frame generation).`nFSR 4 runs on RX 9000, and on RX 7000 / RX 6000 with a 2026 AMD driver (slower there than FSR 3; falls back to FSR 3 if the driver does not offer it). Auto picks FSR 4 on RX 6000 and newer (FSR 3 where the driver has no FSR 4).`nOff: the game's own built-in upscaler runs instead. It can ghost (trails behind moving things)."
+    UpscaleQuality = "Series X only (its PC FSR to 4K). On Series S the game itself renders 720p for 1080p, which the overlay shows as FSR4 QUALITY whatever is picked here."
     FrameGen    = "Needs the Upscaler on. Doubles the frames you see, not the game speed.`nBelow about 25 real fps it smears moving objects."
     Performance = "Uses less video memory and RAM: textures at most 512 px, smaller spare buffers.`n`nOn Series X it also turns OFF FSR and frame generation (the PC FSR there only runs as FSR to 4K, which needs the memory). Upscaler, Upscale quality and Frame generation then do nothing.`n`nLeave it off on 16 GB cards and PCs with 32 GB of RAM."
-    Ultrawide   = "Auto: on a monitor wider than 16:9 (21:9, 32:9) the free VI-Ultrawide mod is downloaded once and used: full width, right FOV and HUD.`nThe game then uses its own upscaler (no PC FSR / frame generation). Settings: ultrawide\uw-options.ini. Off: plain 16:9."
+    Ultrawide   = "Auto: on a monitor wider than 16:9 (21:9, 32:9) the game runs at the monitor's size with the right FOV and HUD (the free VI-Ultrawide mod, downloaded once). The game's own upscaler is used then (no PC FSR / frame generation).`nOff: the profile's own size, shown with bars."
     Precompile  = "Before every start, compiles the shaders earlier sessions met, so play does not stutter.`nAbout a second when nothing changed; several minutes after an update or a driver update."
 }
 function Add-Row($label, $key, $items) {
     $l = New-Object Windows.Forms.Label -Property @{ Text = $label; Location = "22,$($script:y + 3)"; Size = '150,24' }
     $c = New-Object Windows.Forms.ComboBox -Property @{ DropDownStyle = 'DropDownList'; Location = "180,$script:y"; Size = '300,26'; BackColor = $Panel; ForeColor = $Text; FlatStyle = 'Flat' }
-    $c.Items.AddRange($items); $c.SelectedItem = $s[$key]; if ($c.SelectedIndex -lt 0) { $c.SelectedIndex = 0 }
+    $c.Items.AddRange($items); $c.SelectedItem = $s[$key]
+    if ($c.SelectedIndex -lt 0) {
+        $base = "$($s[$key])" -replace ' \(.*$', ''
+        $same = @($items | Where-Object { ($_ -replace ' \(.*$', '') -eq $base })
+        if ($same) { $c.SelectedItem = $same[0] } else { $c.SelectedIndex = 0 }
+    }
     if ($help[$key]) { $tips.SetToolTip($l, $help[$key]); $tips.SetToolTip($c, $help[$key]); $l.Text += ' (?)' }
     $f.Controls.AddRange(@($l, $c)); $script:boxes[$key] = $c; $script:y += 36
 }

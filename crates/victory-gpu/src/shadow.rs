@@ -445,6 +445,55 @@ pub(crate) fn card_stats() -> [u64; 10] {
     out
 }
 
+/// `VICTORY_CARD_CENSUS=1`: the copies in the card's memory now, buffers
+/// and windows apart: how many, their bytes, the bytes of title memory they
+/// cover (overlaps once), and the bytes of those not asked for in 10 and
+/// 60 s. One line, for the memory work.
+pub(crate) fn card_census() {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if !*ON.get_or_init(|| std::env::var_os("VICTORY_CARD_CENSUS").is_some_and(|v| v == "1")) {
+        return;
+    }
+    let live: Vec<Arc<Shadow>> = CARDED.lock().unwrap_or_else(|e| e.into_inner()).iter().filter_map(std::sync::Weak::upgrade).collect();
+    let mut out = String::new();
+    for window in [false, true] {
+        let mut ranges: Vec<(u64, u64)> = Vec::new();
+        let (mut n, mut bytes, mut idle10, mut idle60) = (0u64, 0u64, 0u64, 0u64);
+        for s in live.iter().filter(|s| s.window == window) {
+            n += 1;
+            bytes += s.len;
+            ranges.push((s.start, s.start + s.len));
+            let used = s.used.load(Ordering::Relaxed);
+            if crate::host::long_ago(used, 10_000, 300) {
+                idle10 += s.len;
+            }
+            if crate::host::long_ago(used, 60_000, 1800) {
+                idle60 += s.len;
+            }
+        }
+        ranges.sort_unstable();
+        let (mut union, mut reach) = (0u64, 0u64);
+        for (a, b) in ranges {
+            let a = a.max(reach);
+            if b > a {
+                union += b - a;
+                reach = b;
+            }
+        }
+        out += &format!(
+            "{}: {n} copies {} MB covering {} MB of title memory, {} MB not asked for in 10 s, {} MB in 60 s; ",
+            if window { "windows" } else { "buffers" },
+            bytes >> 20,
+            union >> 20,
+            idle10 >> 20,
+            idle60 >> 20
+        );
+    }
+    let stale = [0, 1].map(|i| crate::resource::STALE_GONE[i].load(Ordering::Relaxed));
+    let tex = crate::resource::idle_census();
+    tracing::info!("card copies census: {out}placed textures let go since the start because their memory went: {} ({} MB); texture blocks {} MB holding {} MB; filled textures {} MB, {} MB not used in 10 s, {} MB in 60 s", stale[0], stale[1] >> 20, crate::pool::texture_fill()[0] >> 20, crate::pool::texture_fill()[1] >> 20, tex[0] >> 20, tex[1] >> 20, tex[2] >> 20);
+}
+
 /// The bytes of the hashes kept on the card for a copy of `size` bytes: 16
 /// for each 64 KiB piece (a copy that does not start on a piece boundary
 /// has one piece more).
@@ -3487,6 +3536,22 @@ fn window_idle_ms() -> Option<u64> {
     })
 }
 
+/// How long a window in the card's memory nothing asked for is kept while
+/// the card has room, in milliseconds (`VICTORY_CARD_WINDOW_IDLE_MS`; ten
+/// minutes before). Each such byte is video memory and as much of the PC's
+/// commit (the driver charges both): the beach save held ~1 GB of windows
+/// not asked for in a minute.
+fn card_window_idle_ms() -> u64 {
+    static MS: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    *MS.get_or_init(|| {
+        std::env::var("VICTORY_CARD_WINDOW_IDLE_MS")
+            .ok()
+            .and_then(|v| v.trim().parse().ok())
+            .unwrap_or(600_000)
+            .max(2_000)
+    })
+}
+
 /// Lets go of the copies of windows outside buffers that nothing names any
 /// more. They were never freed, and the world's streaming keeps asking for
 /// new ones: 648 windows (2.8 GB) when the cutscene began, 974 (4.3 GB)
@@ -3560,7 +3625,7 @@ pub(crate) fn let_go_idle() {
     } else if vram_emergency {
         5_000
     } else {
-        600_000
+        card_window_idle_ms()
     };
     let max_vram_evict: usize = if vram_critical { 32 } else { 8 };
     let gone: Vec<Arc<Shadow>> = {

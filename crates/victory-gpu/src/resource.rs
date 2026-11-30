@@ -2216,6 +2216,40 @@ pub(crate) fn card_accounting(room: bool, due: [u64; 5], never: Vec<(u64, u64)>,
 /// Called before a submission starts, by the thread that submits.
 /// `VICTORY_TEXTURE_SWEEP=0` lets nothing go.
 #[cfg(windows)]
+/// For the card census: host copies of textures the title fills, bytes in
+/// all, and bytes not used in 10 and 60 s.
+pub(crate) fn idle_census() -> [u64; 3] {
+    use std::sync::atomic::Ordering::Relaxed;
+    let mut out = [0u64; 3];
+    for &at in textures().iter() {
+        // SAFETY: as in `let_go_idle`.
+        let r = unsafe { &*(at as *const Resource) };
+        let used = r.host.used.load(Relaxed);
+        let Ok(made) = r.host.made.try_lock() else { continue };
+        let Some((host, _)) = made.as_ref() else { continue };
+        if !host.filled {
+            continue;
+        }
+        out[0] += host.bytes;
+        if used == 0 || crate::host::long_ago(used, 10_000, 300) {
+            out[1] += host.bytes;
+        }
+        if used == 0 || crate::host::long_ago(used, 60_000, 1800) {
+            out[2] += host.bytes;
+        }
+    }
+    out
+}
+
+/// How long a placed texture whose title memory is gone is kept unused.
+const STALE_MS: u64 = 5_000;
+/// The most such textures whose memory is asked about per sweep (one
+/// `VirtualQuery` each).
+const STALE_CHECKS: usize = 1024;
+/// Since the start: placed textures let go because their title memory went,
+/// and their bytes.
+pub(crate) static STALE_GONE: [std::sync::atomic::AtomicU64; 2] = [const { std::sync::atomic::AtomicU64::new(0) }; 2];
+
 pub(crate) fn let_go_idle() {
     use std::sync::atomic::Ordering::Relaxed;
     const IDLE_FRAMES: u64 = 4;
@@ -2316,6 +2350,7 @@ pub(crate) fn let_go_idle() {
     let from = if part == PART { FROM.load(Relaxed) } else { 0 };
     let mut looked = 0;
     let mut lock_checks = 0usize;
+    let mut stale_checks = 0usize;
     let began = std::time::Instant::now();
     for at in all.range(from..).take(part).copied().chain(by_age.iter().map(|&(_, at)| at)) {
         if bytes >= most || (most != u64::MAX && lock_checks >= PRESSURE_MAX_LOCK_CHECKS) {
@@ -2330,7 +2365,25 @@ pub(crate) fn let_go_idle() {
         let r = unsafe { &*(at as *const Resource) };
         // (Without its lock first: most were used lately or have none.)
         let used = r.host.used.load(Relaxed);
-        if used == 0 || !fills(&r.desc) || !crate::host::long_ago(used, idle_ms, IDLE_FRAMES) || crate::texture::host_wrote(at) {
+        if used == 0 || !fills(&r.desc) || crate::texture::host_wrote(at) {
+            continue;
+        }
+        // A placed texture whose title memory is gone (its first page, where
+        // the smallest levels lie, is not committed any more) is not drawn
+        // again as it is: its copy goes after `STALE_MS`, not the minutes an
+        // idle one is kept while the card has room (the beach save held ~600
+        // MB of them, each byte video memory and as much commit).
+        let stale = idle_ms > STALE_MS
+            && stale_checks < STALE_CHECKS
+            && r.host.placed.load(Relaxed)
+            && crate::host::long_ago(used, STALE_MS, IDLE_FRAMES)
+            && !crate::host::long_ago(used, idle_ms, IDLE_FRAMES)
+            && {
+                stale_checks += 1;
+                !crate::texture::committed(r.data().cast_const(), 1)
+            };
+        let idle_here = if stale { STALE_MS } else { idle_ms };
+        if !crate::host::long_ago(used, idle_here, IDLE_FRAMES) {
             continue;
         }
         lock_checks += 1;
@@ -2341,7 +2394,7 @@ pub(crate) fn let_go_idle() {
                 None
             } else {
                 let idle = made.as_ref().is_some_and(|(host, _)| {
-                    crate::host::long_ago(r.host.used.load(Relaxed), idle_ms, IDLE_FRAMES)
+                    crate::host::long_ago(r.host.used.load(Relaxed), idle_here, IDLE_FRAMES)
                         && std::sync::Arc::strong_count(host) == 1
                         && crate::host::references(&host.texture) == 1
                 });
@@ -2358,6 +2411,10 @@ pub(crate) fn let_go_idle() {
             }
         };
         if let Some((host, _)) = gone {
+            if stale {
+                STALE_GONE[0].fetch_add(1, Relaxed);
+                STALE_GONE[1].fetch_add(host.bytes, Relaxed);
+            }
             r.host.gone.store(true, Relaxed);
             KINDS[2].fetch_add(1, Relaxed);
             KINDS[3].fetch_add(host.bytes, Relaxed);

@@ -464,6 +464,13 @@ pub(crate) fn texture_room() -> u64 {
 }
 
 /// For the memory line: blocks of textures and of staging buffers, in MiB.
+/// Texture blocks and the bytes their pieces hold (resting ones too), for
+/// the card census.
+pub(crate) fn texture_fill() -> [u64; 2] {
+    let pool = lock(&TEXTURES);
+    [pool.blocks() as u64 * BLOCK, pool.unavailable]
+}
+
 pub(crate) fn memory() -> [u64; 2] {
     [lock(&TEXTURES).blocks() as u64 * (BLOCK >> 20), lock(&STAGING).blocks() as u64 * (BLOCK >> 20)]
 }

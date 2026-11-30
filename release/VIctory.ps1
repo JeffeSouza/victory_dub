@@ -51,7 +51,7 @@ function Get-Hardware {
 # ---------- settings ----------
 $Defaults = [ordered]@{
     GameDir = ''; Quality = 'Auto'; Resolution = 'Auto'; Console = 'Auto'; FrameRate = 'Locked 30'; RayTracing = 'Off'
-    Window = 'Borderless'; Overlay = 'Off'; Mouse = 'On'; Performance = 'Off'; Upscaler = 'Auto'; UpscaleQuality = 'Performance'; FrameGen = 'Off'; Precompile = 'On'; Ultrawide = 'Off'; Extra = ''
+    Window = 'Borderless'; Overlay = 'Off'; Mouse = 'On'; Performance = 'Off'; Upscaler = 'Auto'; UpscaleQuality = 'Performance'; FrameGen = 'Off'; Precompile = 'On'; Ultrawide = 'Off'; SkipIntro = 'Off'; Extra = ''
 }
 function Load-Settings {
     $s = [ordered]@{}; foreach ($k in $Defaults.Keys) { $s[$k] = $Defaults[$k] }
@@ -229,6 +229,8 @@ function Get-Tier($hw, $s, [bool]$NoMod = $false) {
         }
         $res = "$res, performance mode"
     }   # F3 still shows it
+    # Opt-in startup video skipping, using the runtime's existing Bink fast-forward support.
+    $e.VICTORY_SKIP_INTRO = if ($s.SkipIntro -eq 'On') { 1 } else { 0 }
     # Advanced switches: KEY=value pairs separated by ';' (values may contain spaces).
     foreach ($kv in ($s.Extra -split ';')) { if ($kv.Trim() -match '^((?:VICTORY|MIMALLOC)_\w+)=(.*)$') { $e[$Matches[1]] = $Matches[2].Trim() } }
     [pscustomobject]@{ Env = $e; Console = $console; Summary = "$q quality, $res, $($s.FrameRate)" }
@@ -490,6 +492,10 @@ Add-Row 'Mouse and keyboard' 'Mouse' @('On', 'Off')
 Add-Row 'Performance mode' 'Performance' @('Off', 'On')
 Add-Row 'Compile shaders first' 'Precompile' @('On', 'Off')
 
+$skipIntro = New-Object Windows.Forms.CheckBox -Property @{ Text = 'Skip intro movie'; Location = "22,$y"; Size = '458,26'; ForeColor = $Text; Checked = ($s.SkipIntro -eq 'On') }
+$tips.SetToolTip($skipIntro, 'Fast-forwards startup videos before gameplay. In-game cutscenes are unaffected.')
+$f.Controls.Add($skipIntro); $y += 36
+
 $gl = New-Object Windows.Forms.Label -Property @{ Text = 'Game folder'; Location = "22,$($y + 3)"; Size = '150,24' }
 $gt = New-Object Windows.Forms.TextBox -Property @{ Text = $s.GameDir; Location = "180,$y"; Size = '230,26'; BackColor = $Panel; ForeColor = $Text; BorderStyle = 'FixedSingle' }
 $gb = New-Object Windows.Forms.Button -Property @{ Text = '...'; Location = "415,$($y - 1)"; Size = '65,28'; FlatStyle = 'Flat'; BackColor = $Panel }
@@ -502,7 +508,11 @@ $f.Controls.AddRange(@($xl, $xt)); $y += 44
 $tierl = New-Object Windows.Forms.Label -Property @{ Location = "22,$y"; Size = '460,22'; ForeColor = $Muted }
 $f.Controls.Add($tierl); $y += 30
 # Read-Form only updates $s; victory.ini is written on Play, Warm Shaders and close.
-function Read-Form { foreach ($k in $boxes.Keys) { $s[$k] = [string]$boxes[$k].SelectedItem }; $s.GameDir = $gt.Text.Trim(); $s.Extra = $xt.Text.Trim() }
+function Read-Form {
+    foreach ($k in $boxes.Keys) { $s[$k] = [string]$boxes[$k].SelectedItem }
+    $s.SkipIntro = if ($skipIntro.Checked) { 'On' } else { 'Off' }
+    $s.GameDir = $gt.Text.Trim(); $s.Extra = $xt.Text.Trim()
+}
 function Show-Tier {
     Read-Form
     $t = Get-Tier $hw $s

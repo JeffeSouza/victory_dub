@@ -190,7 +190,8 @@ function Get-Tier($hw, $s, [bool]$NoMod = $false) {
     }
     # Frame generation needs the PC upscaler. FG 4 (ML) on RDNA2-4: the game falls back to FG 3 itself when the driver lacks it.
     $fg = ($s.FrameGen -replace ' \(.*$', '')
-    if ($fg -eq 'Auto') { $fg = if ($hw.Gen -in 'RDNA4', 'RDNA3', 'RDNA2') { 'FSR 4 FG' } else { 'FSR 3 FG' } }   # newest the card may have (falls back to FG 3)
+    # FG 4 (ML) is the driver's, RX 9000 only: on RX 6000/7000 it is refused and the game uses FG 3 itself.
+    if ($fg -eq 'Auto') { $fg = if ($hw.Gen -eq 'RDNA4') { 'FSR 4 FG' } else { 'FSR 3 FG' } }
     if ($s.FrameRate -eq 'Locked 30 + Frame Gen' -and $fg -eq 'Off') { $fg = 'FSR 3 FG' }
     if ($fg -eq 'FSR 4 FG' -and $hw.Gen -notin 'RDNA4', 'RDNA3', 'RDNA2') { $fg = 'FSR 3 FG' }
     if ($up -eq 'Off') { $fg = 'Off' }
@@ -498,7 +499,13 @@ $tierl = New-Object Windows.Forms.Label -Property @{ Location = "22,$y"; Size = 
 $f.Controls.Add($tierl); $y += 30
 # Read-Form only updates $s; victory.ini is written on Play, Warm Shaders and close.
 function Read-Form { foreach ($k in $boxes.Keys) { $s[$k] = [string]$boxes[$k].SelectedItem }; $s.GameDir = $gt.Text.Trim(); $s.Extra = $xt.Text.Trim() }
-function Show-Tier { Read-Form; $tierl.Text = 'This PC: ' + (Get-Tier $hw $s).Summary }
+function Show-Tier {
+    Read-Form
+    $t = Get-Tier $hw $s
+    $tierl.Text = 'This PC: ' + $t.Summary
+    # Upscale quality is the PC FSR's to 4K, Series X only: on Series S the game picks 720p for 1080p itself.
+    $boxes.UpscaleQuality.Enabled = ($t.Console -eq 'series-x')
+}
 foreach ($c in $boxes.Values) { $c.Add_SelectedIndexChanged({ Show-Tier }) }
 
 $play = New-Object Windows.Forms.Button -Property @{ Text = 'PLAY'; Location = "22,$y"; Size = '458,48'; FlatStyle = 'Flat'; BackColor = $Red; ForeColor = 'White'; Font = New-Object Drawing.Font('Segoe UI Semibold', 14) }

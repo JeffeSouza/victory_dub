@@ -66,7 +66,14 @@ impl FsrPreset {
     }
 }
 
-pub(super) fn prepare_fsr_4k(image: &mut PreparedImage, preset: FsrPreset) -> Result<()> {
+/// The renderer selection (+0x7e9421): `mov eax, 6 ; cmovne eax, ecx` becomes `mov eax, 7` and nops.
+pub(super) const PICKER_AT: usize = 0x007e_9421;
+pub(super) const PICKER_FSR: [u8; 8] = [0xb8, 7, 0, 0, 0, 0x90, 0x90, 0x90];
+
+/// `picker`: also select FidelityFX in the image. Without it ([`PICKER_FSR`] is written into the
+/// mapped image later, by the caller): the ultrawide mod checks the stock bytes there before it
+/// patches the output size, and patches nothing if they differ.
+pub(super) fn prepare_fsr_4k(image: &mut PreparedImage, preset: FsrPreset, picker: bool) -> Result<()> {
     ensure!(
         image.original_hash.to_hex().as_str() == RETAIL_BUILD,
         "FSR at 4K is unavailable for this retail game build"
@@ -103,7 +110,9 @@ pub(super) fn prepare_fsr_4k(image: &mut PreparedImage, preset: FsrPreset) -> Re
     }
     // The original selector has already run its capability check. An
     // explicit FSR session uses renderer 7 every time it queries this.
-    *field::<8>(image, 0x007e_9421)? = [0xb8, 7, 0, 0, 0, 0x90, 0x90, 0x90];
+    if picker {
+        *field::<8>(image, PICKER_AT as u32)? = PICKER_FSR;
+    }
     // Record the SDK mode and jump to the scaled-scene branch.
     *field::<14>(image, 0x028e_f69a)? = [
         0xb8,
@@ -172,7 +181,7 @@ mod tests {
             let mut image = victory_loader::prepare(&bytes).unwrap();
             let scanout = *field::<5>(&mut image, 0x0247_ad4a).unwrap();
             let settings = *field::<8>(&mut image, 0x0580_48d4).unwrap();
-            prepare_fsr_4k(&mut image, preset).unwrap();
+            prepare_fsr_4k(&mut image, preset, true).unwrap();
             assert_eq!(*field::<16>(&mut image, SDR_MODE).unwrap(), STOCK_SDR_MODE);
             assert_eq!(*field::<5>(&mut image, 0x0247_ad4a).unwrap(), scanout);
             assert_eq!(*field::<8>(&mut image, 0x0580_48d4).unwrap(), settings);

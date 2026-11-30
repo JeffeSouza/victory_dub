@@ -51,7 +51,7 @@ function Get-Hardware {
 # ---------- settings ----------
 $Defaults = [ordered]@{
     GameDir = ''; Quality = 'Auto'; Resolution = 'Auto'; Console = 'Auto'; FrameRate = 'Locked 30'; RayTracing = 'Off'
-    Window = 'Borderless'; Overlay = 'Off'; Mouse = 'On'; Performance = 'Off'; Upscaler = 'Auto'; UpscaleQuality = 'Performance'; FrameGen = 'Off'; Precompile = 'On'; Ultrawide = 'Auto'; Extra = ''
+    Window = 'Borderless'; Overlay = 'Off'; Mouse = 'On'; Performance = 'Off'; Upscaler = 'Auto'; UpscaleQuality = 'Performance'; FrameGen = 'Off'; Precompile = 'On'; Ultrawide = 'Off'; Extra = ''
 }
 function Load-Settings {
     $s = [ordered]@{}; foreach ($k in $Defaults.Keys) { $s[$k] = $Defaults[$k] }
@@ -157,7 +157,8 @@ function Get-Tier($hw, $s, [bool]$NoMod = $false) {
     $pick = $s.Resolution
     $size = $null
     if (-not $NoMod) {
-        if ($s.Ultrawide -ne 'Off' -and (Test-WideScreen)) {
+        # (A saved 'Auto' from v2026.11.30.3-.6 counts as Off: the mod can break the pause map.)
+        if ($s.Ultrawide -eq 'On' -and (Test-WideScreen)) {
             $pb = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
             $size = "$($pb.Width)x$($pb.Height)"
         } elseif ($pick -in '1080p', '1440p', '4K' -and $pick -ne $natural) {
@@ -165,10 +166,13 @@ function Get-Tier($hw, $s, [bool]$NoMod = $false) {
         }
     }
     $custom = [bool]$size
+    # Series X: the PC FSR (and frame generation) upscale to the mod's size too (victory.exe selects FidelityFX
+    # after the mod patched). Series S: its FSR only knows 1080p, so the game's own upscaler runs there.
+    $ownUp = $custom -and $console -ne 'series-x'
     if ($custom) {
         $e.VICTORY_DISPLAY_MODE = $size
         $e.VICTORY_ULTRAWIDE_DLL = $UwDll
-        $e.VICTORY_FSR_4K = '0'
+        if ($ownUp) { $e.VICTORY_FSR_4K = '0' }
         $res = "$size $cp"
     } else {
         # (What DXGI reports, for the window: 1440p on 16 GB+ cards with Auto, as before.)
@@ -195,10 +199,10 @@ function Get-Tier($hw, $s, [bool]$NoMod = $false) {
     if ($s.FrameRate -eq 'Locked 30 + Frame Gen' -and $fg -eq 'Off') { $fg = 'FSR 3 FG' }
     if ($fg -eq 'FSR 4 FG' -and $hw.Gen -notin 'RDNA4', 'RDNA3', 'RDNA2') { $fg = 'FSR 3 FG' }
     if ($up -eq 'Off') { $fg = 'Off' }
-    if ($custom) {
+    if ($ownUp) {
         # The game's own upscaler at this size (see the output size above): no PC FSR, no frame generation.
         $fg = 'Off'; $e.VICTORY_FIDELITYFX_FRAMEGEN = 0
-        $up = "game's own upscaler (PC FSR only at $natural)"
+        $up = "game's own upscaler (PC FSR at this size: Series X)"
     }
     $res = "$res, $up"
     if ($fg -ne 'Off') { $res = "$res + $fg" }
@@ -449,12 +453,12 @@ $boxes = @{}
 $tips = New-Object Windows.Forms.ToolTip -Property @{ AutoPopDelay = 30000; InitialDelay = 300; ReshowDelay = 100 }
 $help = @{
     Console     = "Series S (Auto picks it): recommended. Steadier fps, less memory, vehicle damage and physics look right.`nSeries X: fuller detail, but heavier (often ~20 fps), uses more video memory, and damaged cars can show stretched panels.`nSwitch back to Series S if anything looks wrong."
-    Resolution  = "Auto: the profile's own size: Series S 1080p (PC FSR from 720p), Series X 4K (PC FSR to 4K).`nAnother size: the game renders and lays out its HUD for it (the free VI-Ultrawide mod, downloaded once). The game's own upscaler is used then: PC FSR and frame generation only run at the profile's own size."
+    Resolution  = "Auto: the profile's own size: Series S 1080p (PC FSR from 720p), Series X 4K (PC FSR to 4K).`nAnother size: the game renders and lays out its HUD for it (the free VI-Ultrawide mod, downloaded once). On Series X the PC FSR and frame generation upscale to it; on Series S the game's own upscaler runs (its FSR only knows 1080p)."
     Upscaler    = "FSR 4 / FSR 3: the PC upscaler (sharper, needed for frame generation).`nFSR 4 runs on RX 9000, and on RX 7000 / RX 6000 with a 2026 AMD driver (slower there than FSR 3; falls back to FSR 3 if the driver does not offer it). Auto picks FSR 4 on RX 6000 and newer (FSR 3 where the driver has no FSR 4).`nOff: the game's own built-in upscaler runs instead. It can ghost (trails behind moving things)."
     UpscaleQuality = "Series X only (its PC FSR to 4K). On Series S the game itself renders 720p for 1080p, which the overlay shows as FSR4 QUALITY whatever is picked here."
     FrameGen    = "Needs the Upscaler on. Doubles the frames you see, not the game speed.`nBelow about 25 real fps it smears moving objects."
     Performance = "Uses less video memory and RAM: textures at most 512 px, smaller spare buffers.`n`nOn Series X it also turns OFF FSR and frame generation (the PC FSR there only runs as FSR to 4K, which needs the memory). Upscaler, Upscale quality and Frame generation then do nothing.`n`nLeave it off on 16 GB cards and PCs with 32 GB of RAM."
-    Ultrawide   = "Auto: on a monitor wider than 16:9 (21:9, 32:9) the game runs at the monitor's size with the right FOV and HUD (the free VI-Ultrawide mod, downloaded once). The game's own upscaler is used then (no PC FSR / frame generation).`nOff: the profile's own size, shown with bars."
+    Ultrawide   = "Off by default (the mod can break the pause map). On: on a monitor wider than 16:9 (21:9, 32:9) the game runs at the monitor's size with the right FOV and HUD (the free VI-Ultrawide mod, downloaded once).`nWith FSR and frame generation there: Series X profile. On Series S the game's own upscaler runs.`nOff: the profile's own size, shown with bars."
     Precompile  = "Before every start, compiles the shaders earlier sessions met, so play does not stutter.`nAbout a second when nothing changed; several minutes after an update or a driver update."
 }
 function Add-Row($label, $key, $items) {
@@ -480,7 +484,7 @@ Add-Row 'Upscale quality' 'UpscaleQuality' @('Performance', 'Balanced', 'Quality
 Add-Row 'Frame generation' 'FrameGen' @('Off', 'Auto (newest for this card)', 'FSR 3 FG', 'FSR 4 FG')
 Add-Row 'Ray tracing' 'RayTracing' @('Off', 'Software')
 Add-Row 'Window' 'Window' @('Borderless', 'Windowed')
-Add-Row 'Ultrawide' 'Ultrawide' @('Auto', 'Off')
+Add-Row 'Ultrawide' 'Ultrawide' @('Off', 'On')
 Add-Row 'F3 overlay at start' 'Overlay' @('Off', 'On')
 Add-Row 'Mouse and keyboard' 'Mouse' @('On', 'Off')
 Add-Row 'Performance mode' 'Performance' @('Off', 'On')

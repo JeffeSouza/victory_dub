@@ -175,7 +175,7 @@ pub fn run(
     victory_hle::modules::d3d12x::use_shader_cache(cfg.cache_subdir("shaders")?);
     let image = if let Some(preset) = fsr {
         anyhow::ensure!(matches!(console, Console::SeriesX), "FSR 4K requires Series X mode");
-        fsr_4k::prepare_fsr_4k(&mut prepared, preset)?;
+        fsr_4k::prepare_fsr_4k(&mut prepared, preset, !ultrawide_mod())?;
         let dir = cfg.fidelityfx_dir.as_deref().context(
             "FSR 4K requires amd_fidelityfx_upscaler_dx12.dll. Set VICTORY_FIDELITYFX_DIR or [paths].fidelityfx_dir to its folder.",
         )?;
@@ -185,7 +185,10 @@ pub fn run(
             .with_context(|| format!("loading the PC FSR upscaler from {}", dir.display()))?;
         // SAFETY: Windows supports setting the environment across threads.
         // No title code has run or queried DXGI yet.
-        unsafe { std::env::set_var("VICTORY_DISPLAY_MODE", "3840x2160") };
+        // (With the ultrawide mod the output is the mod's size, which the launcher reports.)
+        if !ultrawide_mod() {
+            unsafe { std::env::set_var("VICTORY_DISPLAY_MODE", "3840x2160") };
+        }
         let cache = cfg.cache_subdir(&format!("images/fsr-{}-4k-sdr", preset.name()))?;
         victory_loader::load(&prepared, &cache)?
     } else {
@@ -209,6 +212,11 @@ pub fn run(
     victory_hle::runtime::set_main_image(image.base());
     victory_hle::runtime::set_image_path(image.base(), exe);
     load_ultrawide_mod();
+    #[cfg(windows)]
+    if fsr.is_some() && ultrawide_mod() {
+        // SAFETY: the image is mapped and none of its code has run.
+        unsafe { select_fsr_after_mod(image.base()) };
+    }
     println!(
         "mapped at      {:#x} (preferred {:#x})",
         image.base(),
@@ -779,6 +787,40 @@ mod cpu_check_tests {
 #[cfg(not(windows))]
 pub fn run(_: &Path, _: Unimplemented, _: bool, _: bool, _: Console) -> Result<()> {
     anyhow::bail!("running titles requires Windows")
+}
+
+/// Whether `VICTORY_ULTRAWIDE_DLL` names the ultrawide mod to load.
+fn ultrawide_mod() -> bool {
+    std::env::var_os("VICTORY_ULTRAWIDE_DLL").is_some_and(|p| !p.is_empty())
+}
+
+/// FSR with the ultrawide mod: once the mod has patched (or given up, a few seconds), the title's
+/// renderer selection is made FidelityFX's ([`fsr_4k::PICKER_FSR`]), so the PC FSR upscales to the
+/// mod's output size. Before the mod, it would have found other bytes there and patched nothing.
+#[cfg(windows)]
+unsafe fn select_fsr_after_mod(base: usize) {
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn VirtualProtect(at: *mut std::ffi::c_void, len: usize, protect: u32, old: *mut u32) -> i32;
+    }
+    let at = (base + fsr_4k::PICKER_AT) as *mut u8;
+    // The mod's last write there: its `cmovne` (+5) made nops.
+    let started = std::time::Instant::now();
+    // SAFETY: inside the mapped image.
+    while unsafe { std::ptr::read_volatile(at.add(5)) } != 0x90 && started.elapsed() < std::time::Duration::from_secs(5) {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let mut old = 0u32;
+    // SAFETY: eight bytes of the image's code, made writable for the copy and given back.
+    unsafe {
+        if VirtualProtect(at.cast(), 8, 0x40, &mut old) == 0 {
+            tracing::warn!("FSR with the ultrawide mod: renderer selection not writable; the game's own upscaler runs");
+            return;
+        }
+        std::ptr::copy_nonoverlapping(fsr_4k::PICKER_FSR.as_ptr(), at, 8);
+        VirtualProtect(at.cast(), 8, old, &mut old);
+    }
+    tracing::info!(waited_ms = started.elapsed().as_millis() as u64, "FSR with the ultrawide mod: FidelityFX selected after the mod patched");
 }
 
 /// `VICTORY_ULTRAWIDE_DLL`: the community ultrawide mod (VI-Ultrawide), loaded

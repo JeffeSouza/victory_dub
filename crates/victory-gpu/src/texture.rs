@@ -1442,8 +1442,8 @@ impl Staging {
         if alone && last.hash.is_some() {
             return 0;
         }
-        if !alone && let Some((now, written)) = waited(1, || crate::watch::writes(start, start + size, false)) {
-            if last.asked != 0 && written.iter().all(|&(_, w)| w <= last.asked) {
+        if !alone && let Some((now, dirty)) = waited(1, || crate::watch::writes_since(start, start + size, false, last.asked)) {
+            if !dirty {
                 return 0;
             }
             // Read through the copy, which stands unmapped pages: memory of
@@ -1476,7 +1476,7 @@ impl Staging {
         let mut blind = false;
         if !alone
             && *GUARD.get_or_init(|| std::env::var_os("VICTORY_TEXTURE_GUARD").is_none_or(|v| v != "0"))
-            && let Some((now, written)) = waited(1, || crate::watch::writes(start, start + size, true))
+            && let Some((now, dirty)) = waited(1, || crate::watch::writes_since(start, start + size, true, last.asked))
         {
             // `VICTORY_TEXTURE_HASH_RARE=1` (ported from eikkapine/victory-amd PR #74):
             // a written texture is hashed every 64th frame instead of every 8th.
@@ -1484,7 +1484,7 @@ impl Staging {
             let rare = *HASH_RARE
                 .get_or_init(|| std::env::var_os("VICTORY_TEXTURE_HASH_RARE").is_some_and(|v| v == "1"));
             let hash_every: u64 = if rare { 64 } else { 8 };
-            let unwritten = last.asked != 0 && written.iter().all(|&(_, w)| w <= last.asked);
+            let unwritten = !dirty;
             if !last.incomplete {
                 last.asked = now;
             }

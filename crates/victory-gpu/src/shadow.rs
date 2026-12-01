@@ -121,6 +121,9 @@ pub(crate) struct Shadow {
     /// Set once removed from `BUFFERS` / `LOOSE` / `EXACT` so `ListViews`
     /// hits verify liveness per-shadow without wiping the whole thread cache.
     removed: std::sync::atomic::AtomicBool,
+    /// A window whose shared buffer (the GPU's, or the CPU's side of one on
+    /// the card) goes back to [`WINDOW_POOL`] when it goes.
+    pooled: bool,
 }
 
 /// CPU-side backing for a copy whose shader-visible buffer lives in local VRAM.
@@ -3158,7 +3161,75 @@ impl Drop for Shadow {
                 CARD_BYTES[1].fetch_sub(card_hash_bytes(card.size), Ordering::Relaxed);
             }
         }
+        if self.pooled {
+            let shared = match &self.card {
+                None => Some(&self.buffer),
+                Some(Card { cpu: CardCpu::Gpu(staging), .. }) => Some(staging),
+                Some(_) => None,
+            };
+            // Only when nothing else holds it (a descriptor slot keeps the
+            // buffer it views).
+            if let Some(shared) = shared
+                && crate::host::references(shared) == 1
+            {
+                pool_window_buffer(self.len, shared.clone(), self.data);
+            }
+        }
     }
+}
+
+/// Shared buffers of windows that went, by size, for the next window of
+/// that size: windows go after `VICTORY_WINDOW_IDLE_MS` and are made again
+/// when asked for, avoiding repeated driver allocations on the frame path.
+static WINDOW_POOL: Mutex<Vec<(u64, PooledBuffer)>> = Mutex::new(Vec::new());
+
+/// A shared buffer and its mapping, kept for reuse.
+struct PooledBuffer(ID3D12Resource, usize);
+// SAFETY: a D3D12 resource is free-threaded; the mapping is plain memory
+// nothing else uses while it is in the pool.
+unsafe impl Send for PooledBuffer {}
+
+/// The most bytes [`WINDOW_POOL`] keeps (`VICTORY_WINDOW_POOL_MB`, 256; 0:
+/// none, every window's buffer made anew as before).
+fn window_pool_most() -> u64 {
+    static MOST: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    *MOST.get_or_init(|| {
+        std::env::var("VICTORY_WINDOW_POOL_MB")
+            .ok()
+            .and_then(|v| v.trim().parse::<u64>().ok())
+            .unwrap_or(256)
+            << 20
+    })
+}
+
+fn pool_window_buffer(len: u64, buffer: ID3D12Resource, data: *mut u8) {
+    let most = window_pool_most();
+    if len == 0 || len > most || data.is_null() {
+        return;
+    }
+    let mut pool = WINDOW_POOL.lock().unwrap_or_else(|e| e.into_inner());
+    let mut held: u64 = pool.iter().map(|(s, _)| *s).sum();
+    // The oldest go first.
+    while !pool.is_empty() && held + len > most {
+        held -= pool.remove(0).0;
+    }
+    pool.push((len, PooledBuffer(buffer, data as usize)));
+}
+
+/// A shared buffer of `len` bytes from [`WINDOW_POOL`], zeroed as a new one is.
+fn pooled_window_buffer(len: u64) -> Option<(ID3D12Resource, *mut u8)> {
+    if window_pool_most() == 0 {
+        return None;
+    }
+    let taken = {
+        let mut pool = WINDOW_POOL.lock().unwrap_or_else(|e| e.into_inner());
+        let i = pool.iter().rposition(|(s, _)| *s == len)?;
+        pool.remove(i).1
+    };
+    let data = taken.1 as *mut u8;
+    // SAFETY: the buffer's mapping, `len` bytes, held by nothing else.
+    unsafe { std::ptr::write_bytes(data, 0, len as usize) };
+    Some((taken.0, data))
 }
 
 /// Whether a copy's snapshot is kept from one submission to the next and
@@ -3865,6 +3936,7 @@ impl Shadow {
             place: None,
             self_weak: std::sync::OnceLock::new(),
             removed: std::sync::atomic::AtomicBool::new(false),
+            pooled: false,
         }
     }
 
@@ -6570,6 +6642,18 @@ pub(crate) fn by_address(start: u64, len: u64) -> Option<Arc<Shadow>> {
     Some(shadow)
 }
 
+/// For an ask with a length whose own window ([`window`]'s grid) is not
+/// there: the whole 4 MiB cell's window, if one is there and holds the ask
+/// (`VICTORY_WINDOW_SHARE_CELL=0`: never, as before).
+fn cell_window_holding(map: &BTreeMap<(u64, u64), Arc<Shadow>>, address: u64, end: u64) -> Option<(u64, u64)> {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if !*ON.get_or_init(|| std::env::var_os("VICTORY_WINDOW_SHARE_CELL").is_none_or(|v| v != "0")) || !fine() {
+        return None;
+    }
+    let (cell, len) = window_of(address, end, WINDOW);
+    (len == WINDOW && map.contains_key(&(cell, WINDOW))).then_some((cell, WINDOW))
+}
+
 /// Copies of title memory outside buffers, by (start, length).
 static LOOSE: std::sync::RwLock<BTreeMap<(u64, u64), Arc<Shadow>>> = std::sync::RwLock::new(BTreeMap::new());
 
@@ -6607,6 +6691,8 @@ fn loose(address: u64, end: u64, unsized_ask: bool, any: bool) -> Option<Arc<Sha
         } else if any && fine() && !unsized_ask {
             let there = map.range((cell, 0)..=(address, u64::MAX)).map(|(key, _)| *key);
             holder(there, address, end).or(Some(named))
+        } else if !unsized_ask && !map.contains_key(&named) {
+            Some(cell_window_holding(&map, address, end).unwrap_or(named))
         } else {
             Some(named)
         };
@@ -6625,6 +6711,8 @@ fn loose(address: u64, end: u64, unsized_ask: bool, any: bool) -> Option<Arc<Sha
         // the ask then makes its own).
         let there = map.range((cell, 0)..=(address, u64::MAX)).map(|(key, _)| *key);
         holder(there, address, end).unwrap_or(named)
+    } else if !unsized_ask && !map.contains_key(&named) {
+        cell_window_holding(&map, address, end).unwrap_or(named)
     } else {
         named
     };
@@ -6689,7 +6777,7 @@ fn loose(address: u64, end: u64, unsized_ask: bool, any: bool) -> Option<Arc<Sha
         register_carded(&shadow);
         return finish(shadow);
     }
-    let (buffer, data) = host()?.shared_buffer(len)?;
+    let (buffer, data) = pooled_window_buffer(len).or_else(|| host().and_then(|h| h.shared_buffer(len)))?;
     crate::host::name(&buffer, || format!("title memory {start:#x}+{len:#x}"));
     // With room for windows on the card (`window_card_most`): shaders get a
     // buffer there, and the one just made is the CPU's side.
@@ -6718,6 +6806,7 @@ fn loose(address: u64, end: u64, unsized_ask: bool, any: bool) -> Option<Arc<Sha
     let mut shadow = Shadow::new(buffer, data, gpu, start, len);
     shadow.window = true;
     shadow.card = card;
+    shadow.pooled = true;
     let shadow = Arc::new(shadow);
     if shadow.card.is_some() {
         register_carded(&shadow);

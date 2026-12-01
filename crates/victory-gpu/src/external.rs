@@ -130,3 +130,18 @@ pub fn record<R>(list: This, f: impl FnOnce(&Recording<'_>) -> R) -> Option<R> {
     });
     out
 }
+
+/// [`record`] without waiting: `f` runs with the host list when the list's
+/// translation reaches this point, while the title's thread goes on. False
+/// when the list is not open for recording.
+pub fn record_later(list: This, f: impl FnOnce(&Recording<'_>) + Send + 'static) -> bool {
+    crate::list::thin::later(
+        list,
+        Box::new(move |back| {
+            crate::list::with_state(back, |host, state| {
+                f(&Recording(host));
+                state.external_compute();
+            });
+        }),
+    )
+}

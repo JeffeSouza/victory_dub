@@ -1262,6 +1262,14 @@ fn tabled_out() -> bool {
 }
 
 /// What the queue of textures picked by index knows of a title slot.
+/// Whether the queue keeps a due index so a pass visits only the slots
+/// due at the frame instead of walking every slot it holds
+/// (`VICTORY_TEXTURE_DUE_CURSOR=1`; off: the walk, as before).
+fn due_cursor() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("VICTORY_TEXTURE_DUE_CURSOR").is_some_and(|v| v == "1"))
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Waiting {
     /// The frame from which the slot is due.
@@ -1314,6 +1322,22 @@ pub(crate) struct TextureQueue {
     /// Which slots are in `slots`, for those who only want one out
     /// ([`Queued`]).
     queued: std::sync::Arc<Queued>,
+    /// The due frame of each slot in `slots` (`slot -> due`), so a pass
+    /// can find those due at a frame without walking every slot
+    /// (`VICTORY_TEXTURE_DUE_CURSOR=1`). Kept in step with `slots` by
+    /// [`TextureQueue::reindex`].
+    due_of: std::collections::HashMap<u32, u64>,
+    /// The slots due at each frame (`due -> slots`), the other half of the
+    /// index: [`TextureQueue::all_due_and_census_index`] reads `..=frame`.
+    due_at: std::collections::BTreeMap<u64, std::collections::BTreeSet<u32>>,
+    /// Incremental census counts across all slots (`mapped == 0 && looks > 0`,
+    /// and `mapped > 0`) so `all_due_and_census` never needs a full walk.
+    waiting_count: u64,
+    partly_count: u64,
+    /// Whether `due_of`/`due_at` are kept in step with `slots`
+    /// ([`TextureQueue::reindex`]). Set once from the switch, so the
+    /// switch-off path pays nothing; a test turns it on directly.
+    index_on: bool,
 }
 
 /// A bit for each slot of a heap's [`TextureQueue`], changed under its lock
@@ -1353,18 +1377,74 @@ impl Queued {
 type Due = [Vec<(u64, u32, u64)>; 2];
 
 impl TextureQueue {
-    fn insert(&mut self, index: u32, waiting: Waiting) {
-        if self.slots.insert(index, waiting).is_none() {
-            self.queued.set(index, true);
+    #[inline]
+    fn state_flags(w: &Waiting) -> (u64, u64) {
+        if w.mapped > 0 {
+            (0, 1)
+        } else if w.looks > 0 {
+            (1, 0)
+        } else {
+            (0, 0)
         }
     }
 
+    #[inline]
+    fn adjust_state(&mut self, old: Option<(u64, u64)>, new: Option<(u64, u64)>) {
+        if old == new {
+            return;
+        }
+        if let Some((ow, op)) = old {
+            self.waiting_count -= ow;
+            self.partly_count -= op;
+        }
+        if let Some((nw, np)) = new {
+            self.waiting_count += nw;
+            self.partly_count += np;
+        }
+    }
+
+    /// Puts slot `index`'s index entries in step with its `slots` entry:
+    /// out of every frame it was due at, into the frame it is due at now
+    /// (`None`: the slot is gone). A no-op when the index is not in use,
+    /// so the switch-off path pays nothing.
+    fn reindex(&mut self, index: u32, old: Option<u64>, new: Option<u64>) {
+        if !self.index_on || old == new {
+            return;
+        }
+        if let Some(due) = old {
+            if let Some(set) = self.due_at.get_mut(&due) {
+                set.remove(&index);
+                if set.is_empty() {
+                    self.due_at.remove(&due);
+                }
+            }
+            self.due_of.remove(&index);
+        }
+        if let Some(due) = new {
+            self.due_at.entry(due).or_default().insert(index);
+            self.due_of.insert(index, due);
+        }
+    }
+
+    fn insert(&mut self, index: u32, waiting: Waiting) {
+        let old = self.slots.get(&index).copied();
+        let new_state = Self::state_flags(&waiting);
+        let new_due = waiting.due;
+        if self.slots.insert(index, waiting).is_none() {
+            self.queued.set(index, true);
+        }
+        self.adjust_state(old.as_ref().map(Self::state_flags), Some(new_state));
+        self.reindex(index, old.map(|w| w.due), Some(new_due));
+    }
+
     fn take_out(&mut self, index: u32) -> bool {
-        let was = self.slots.remove(&index).is_some();
-        if was {
+        let was = self.slots.remove(&index);
+        if was.is_some() {
             self.queued.set(index, false);
         }
-        was
+        self.adjust_state(was.as_ref().map(Self::state_flags), None);
+        self.reindex(index, was.map(|w| w.due), None);
+        was.is_some()
     }
 
     /// A texture view was written into slot `index` in `frame`, due from
@@ -1417,6 +1497,27 @@ impl TextureQueue {
     /// The slots due at `frame`, for [`TextureQueue::in_order`].
     #[cfg(test)]
     fn all_due(&self, frame: u64) -> Due {
+        if self.index_on {
+            self.all_due_index(frame)
+        } else {
+            self.all_due_walk(frame)
+        }
+    }
+
+    #[cfg(test)]
+    fn all_due_index(&self, frame: u64) -> Due {
+        let mut due = Due::default();
+        for (_, set) in self.due_at.range(..=frame) {
+            for &index in set {
+                let Some(w) = self.slots.get(&index) else { continue };
+                due[usize::from(w.looks == 0 && w.mapped == 0)].push((w.written, index, w.write));
+            }
+        }
+        due
+    }
+
+    #[cfg(test)]
+    fn all_due_walk(&self, frame: u64) -> Due {
         let mut due = Due::default();
         for (&index, w) in self.slots.iter().filter(|(_, w)| w.due <= frame) {
             due[usize::from(w.looks == 0 && w.mapped == 0)].push((w.written, index, w.write));
@@ -1426,7 +1527,35 @@ impl TextureQueue {
 
     /// Single-pass collection of due slots (when `collect` is true) and queue
     /// census counters under the `textures` lock.
+    ///
+    /// With `VICTORY_TEXTURE_DUE_CURSOR=1` (`index_on`), visits only the frames
+    /// `..=frame` in `due_at` and reads `waiting_count`/`partly_count` in O(1),
+    /// eliminating the O(10,000+) full-queue scan on every indexed-heap draw.
     fn all_due_and_census(&self, frame: u64, collect: bool) -> (Due, [u64; 5]) {
+        if self.index_on {
+            self.all_due_and_census_index(frame, collect)
+        } else {
+            self.all_due_and_census_walk(frame, collect)
+        }
+    }
+
+    fn all_due_and_census_index(&self, frame: u64, collect: bool) -> (Due, [u64; 5]) {
+        let mut due = Due::default();
+        let mut c = [self.slots.len() as u64, 0, self.waiting_count, self.partly_count, 0];
+        for (_, set) in self.due_at.range(..=frame) {
+            for &index in set {
+                let Some(w) = self.slots.get(&index) else { continue };
+                c[1] += 1;
+                c[4] = c[4].max(frame.saturating_sub(w.written));
+                if collect {
+                    due[usize::from(w.looks == 0 && w.mapped == 0)].push((w.written, index, w.write));
+                }
+            }
+        }
+        (due, c)
+    }
+
+    fn all_due_and_census_walk(&self, frame: u64, collect: bool) -> (Due, [u64; 5]) {
         let mut due = Due::default();
         let mut c = [self.slots.len() as u64, 0, 0, 0, 0];
         for (&index, w) in &self.slots {
@@ -1536,11 +1665,15 @@ impl TextureQueue {
     /// Nothing to upload at slot `index` now: looked at again after 1, 2,
     /// 4, ... frames, at most `most`.
     fn later(&mut self, index: u32, write: u64, frame: u64, most: u64) {
+        let old = self.slots.get(&index).filter(|w| w.write == write).copied();
         if let Some(w) = self.same(index, write) {
             w.due = frame + (1u64 << w.looks.min(16)).min(most.max(1));
             w.looks = w.looks.saturating_add(1);
             w.away = crate::host::now_ms();
         }
+        let new = self.slots.get(&index).filter(|w| w.write == write).copied();
+        self.adjust_state(old.as_ref().map(Self::state_flags), new.as_ref().map(Self::state_flags));
+        self.reindex(index, old.map(|w| w.due), new.map(|w| w.due));
     }
 
     /// The card has no room for the host copy slot `index` needs: it is
@@ -1554,10 +1687,13 @@ impl TextureQueue {
     /// to date, and the ones whose memory went, which is what lets host
     /// copies go and makes room.)
     fn hold(&mut self, index: u32, write: u64, due: u64) {
+        let old = self.slots.get(&index).filter(|w| w.write == write).map(|w| w.due);
         if let Some(w) = self.same(index, write) {
             w.due = w.due.max(due);
             self.held.insert(index, write);
         }
+        let new = self.slots.get(&index).filter(|w| w.write == write).map(|w| w.due);
+        self.reindex(index, old, new);
     }
 
     /// The card has room again at `frame`: the slots held back for lack of
@@ -1566,10 +1702,13 @@ impl TextureQueue {
         let held = std::mem::take(&mut self.held);
         let mut back = 0;
         for (index, write) in held {
+            let old = self.slots.get(&index).filter(|w| w.write == write).map(|w| w.due);
             if let Some(w) = self.same(index, write) {
                 w.due = w.due.min(frame);
                 back += 1;
             }
+            let new = self.slots.get(&index).filter(|w| w.write == write).map(|w| w.due);
+            self.reindex(index, old, new);
         }
         back
     }
@@ -1577,18 +1716,26 @@ impl TextureQueue {
     /// Slot `index` was uploaded with `mapped` bytes of its memory there,
     /// not all of it: looked at again from frame `due`.
     fn partly(&mut self, index: u32, write: u64, due: u64, mapped: u64) {
+        let old = self.slots.get(&index).filter(|w| w.write == write).copied();
         if let Some(w) = self.same(index, write) {
             (w.due, w.looks, w.mapped) = (due, 0, mapped.max(1));
         }
+        let new = self.slots.get(&index).filter(|w| w.write == write).copied();
+        self.adjust_state(old.as_ref().map(Self::state_flags), new.as_ref().map(Self::state_flags));
+        self.reindex(index, old.map(|w| w.due), new.map(|w| w.due));
     }
 
     /// Look at the texture again from frame `due`, unless its descriptor
     /// was rewritten during the pass.
     fn recheck(&mut self, index: u32, write: u64, due: u64, checked: TextureRecheck) {
+        let old = self.slots.get(&index).filter(|w| w.write == write).copied();
         if let Some(w) = self.same(index, write) {
             (w.due, w.looks, w.mapped) = (due, 1, 0);
             w.checked = checked;
         }
+        let new = self.slots.get(&index).filter(|w| w.write == write).copied();
+        self.adjust_state(old.as_ref().map(Self::state_flags), new.as_ref().map(Self::state_flags));
+        self.reindex(index, old.map(|w| w.due), new.map(|w| w.due));
     }
 
     /// What [`TextureQueue::recheck`] noted of slot `index`, if it is
@@ -2198,7 +2345,7 @@ impl HostHeap {
             strides,
             buffers: Slots::new(count as usize),
             changed: Slots::new(count as usize),
-            textures: Mutex::new(TextureQueue { queued: queued.clone(), ..Default::default() }),
+            textures: Mutex::new(TextureQueue { queued: queued.clone(), index_on: due_cursor(), ..Default::default() }),
             queued,
             tabled: (0..if sampler { 0 } else { count })
                 .map(|_| std::sync::atomic::AtomicU32::new(0))
@@ -3875,6 +4022,44 @@ impl HostHeap {
         self.put(index);
         self.clear_twin(index);
         self.keep_ref(index, Some(buffer));
+    }
+
+    /// Makes slot `index` (a dynamic one) a structured unordered access view
+    /// of `stride`-byte elements over the first `len` bytes of `buffer`
+    /// (`VICTORY_MEMORY_UINT4`); `buffer` `None`: a view of nothing (reads
+    /// give zeros, writes are dropped).
+    pub(crate) fn structured_uav_at(&self, index: u32, buffer: Option<&ID3D12Resource>, stride: u32, len: u64) {
+        let Some(host) = host() else { return };
+        let elements = match buffer {
+            Some(_) => (len / u64::from(stride)).clamp(1, u64::from(u32::MAX)) as u32,
+            None => 1,
+        };
+        let desc = D3D12_UNORDERED_ACCESS_VIEW_DESC {
+            Format: DXGI_FORMAT_UNKNOWN,
+            ViewDimension: D3D12_UAV_DIMENSION_BUFFER,
+            Anonymous: D3D12_UNORDERED_ACCESS_VIEW_DESC_0 {
+                Buffer: D3D12_BUFFER_UAV {
+                    FirstElement: 0,
+                    NumElements: elements,
+                    StructureByteStride: stride,
+                    CounterOffsetInBytes: 0,
+                    Flags: D3D12_BUFFER_UAV_FLAG_NONE,
+                },
+            },
+        };
+        // SAFETY: a slot of our heap and a live buffer of at least `len`
+        // bytes, or a null resource, which is allowed with a desc.
+        unsafe {
+            host.device.CreateUnorderedAccessView(
+                buffer,
+                None::<&ID3D12Resource>,
+                Some(&desc),
+                self.at(index),
+            )
+        };
+        self.put(index);
+        self.clear_twin(index);
+        self.keep_ref(index, buffer);
     }
 
     /// Makes slot `index` (a dynamic one) a raw unordered access view of
@@ -7245,6 +7430,66 @@ mod tests {
         q.written(98, 14, 16, false);
         assert!(!q.due(15, 100).iter().any(|d| d.0 == 98));
         assert!(q.due(16, 100).iter().any(|d| d.0 == 98));
+    }
+
+    /// The due index answers exactly what the walk over every slot answers
+    /// for both `all_due` and `all_due_and_census`, across writes, re-arms,
+    /// holds, room, partly, recheck, and removals.
+    #[test]
+    fn the_due_index_answers_what_the_walk_answers() {
+        let mut q = TextureQueue { index_on: true, ..Default::default() };
+        let check = |q: &TextureQueue| {
+            let key = |mut d: Due| {
+                d.iter_mut().for_each(|v| v.sort_unstable());
+                d
+            };
+            for frame in [0u64, 1, 2, 5, 9, 12, 16, 100, u64::MAX] {
+                assert_eq!(key(q.all_due_index(frame)), key(q.all_due_walk(frame)), "all_due frame {frame}");
+                let (di, ci) = q.all_due_and_census_index(frame, true);
+                let (dw, cw) = q.all_due_and_census_walk(frame, true);
+                assert_eq!(key(di), key(dw), "all_due_and_census due frame {frame}");
+                assert_eq!(ci, cw, "all_due_and_census census frame {frame}");
+                let (_, ci0) = q.all_due_and_census_index(frame, false);
+                let (_, cw0) = q.all_due_and_census_walk(frame, false);
+                assert_eq!(ci0, cw0, "census-only frame {frame}");
+            }
+            assert_eq!(q.due_of.len(), q.slots.len(), "index names every slot");
+            let from_at: usize = q.due_at.values().map(|s| s.len()).sum();
+            assert_eq!(from_at, q.slots.len(), "due_at names every slot once");
+            for (&index, w) in &q.slots {
+                assert_eq!(q.due_of.get(&index), Some(&w.due), "slot {index}");
+                assert!(q.due_at.get(&w.due).is_some_and(|s| s.contains(&index)), "slot {index} at its frame");
+            }
+        };
+        for i in 0..8u32 {
+            q.written(10 + i, u64::from(i) + 1, 0, false);
+        }
+        q.written(5, 9, 0, false);
+        check(&q);
+        let write = |q: &TextureQueue, index: u32| q.all_due_walk(u64::MAX).iter().flat_map(|v| v.clone()).find(|d| d.1 == index).unwrap().2;
+        let w17 = write(&q, 17);
+        for (frame, most) in [(9u64, 4u64), (12, 4), (16, 8)] {
+            q.later(17, w17, frame, most);
+            check(&q);
+        }
+        q.done(11, write(&q, 11));
+        check(&q);
+        q.changed(11, 20, 25);
+        check(&q);
+        q.written(20, 21, 0, false);
+        let w20 = write(&q, 20);
+        q.hold(20, w20, 101);
+        check(&q);
+        q.room(30);
+        check(&q);
+        let w12 = write(&q, 12);
+        q.partly(12, w12, 40, 4096);
+        check(&q);
+        q.recheck(12, w12, 60, TextureRecheck { address: 0x1000, bytes: 0x100, fingerprint: 7, unchanged_looks: 0, uploaded: 1, changed_in_place: false });
+        check(&q);
+        q.remove(10);
+        check(&q);
+        assert!(!q.due_of.contains_key(&10) && q.due_at.values().all(|s| !s.contains(&10)));
     }
 
     #[test]

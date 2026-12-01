@@ -37,6 +37,8 @@ const SHADERS: &str = "known-shaders.bin";
 const PIPELINES: &str = "known-pipelines.bin";
 /// Compiler crashes and hangs recorded by `victory warm` and the runtime guard.
 pub const WARM_BAD_FILE: &str = "warm-bad.txt";
+/// Pipelines confirmed persisted into `host-pipelines.bin` by `victory warm --library`.
+pub const WARM_LIB_DONE_FILE: &str = "warm-lib-done.txt";
 /// Stages by their number in the files.
 const STAGES: [&str; 8] =
     ["vertex", "pixel", "domain", "hull", "geometry", "compute", "amplification", "mesh"];
@@ -325,6 +327,115 @@ pub fn parse_bad_keys(text: &str, fingerprint: &str) -> HashSet<String> {
 /// not used: what is made here is the driver's to keep).
 pub fn use_translations(dir: PathBuf) {
     crate::shader_cache::use_shader_cache(dir);
+}
+
+/// Opens `host-pipelines.bin` in `dir` for `victory warm --library`.
+/// Returns `(available, loaded_existing)`: `available` is false if the library
+/// is disabled or could not be opened; `loaded_existing` is true only when an
+/// existing on-disk `host-pipelines.bin` was accepted by the current driver.
+pub fn open_library(dir: &Path) -> (bool, bool) {
+    super::library::use_pipeline_cache(dir.to_path_buf());
+    (super::library::available(), super::library::loaded_existing())
+}
+
+/// Summary of a [`build_library`] pass.
+pub struct LibraryBuild {
+    pub loaded: u64,
+    pub made: u64,
+    pub skipped: usize,
+    pub refused: usize,
+    pub bytes: u64,
+}
+
+/// Pipelines processed per atomic `host-pipelines.bin` checkpoint save.
+const LIBRARY_CHECKPOINT: usize = 20_000;
+
+/// Compiles or loads `which` (indices in `known-pipelines.bin`) into
+/// `host-pipelines.bin` across `jobs` threads, dropping each PSO immediately
+/// so memory stays bounded. Saves `host-pipelines.bin` atomically after every
+/// checkpoint chunk and calls `on_saved` with the indices persisted in that
+/// chunk, plus `on_progress(done, total)` every 1,000 pipelines.
+pub fn build_library(
+    dir: &Path,
+    which: &[usize],
+    jobs: usize,
+    on_progress: impl Fn(usize, usize, u64, u64) + Sync,
+    mut on_saved: impl FnMut(&[usize]),
+) -> LibraryBuild {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    super::library::use_pipeline_cache(dir.to_path_buf());
+    let mut places = HashMap::new();
+    walk_shaders(dir, |stage, hash, at, len| {
+        let _ = places.insert(hash, (stage, at, len));
+    });
+    let wanted: HashSet<usize> = which.iter().copied().collect();
+    let mut by_index = HashMap::with_capacity(wanted.len());
+    walk_pipelines(dir, |n, bytes| {
+        if wanted.contains(&n) {
+            by_index.insert(n, bytes.to_vec());
+        }
+    });
+    let ordered: Vec<(usize, Vec<u8>)> = which
+        .iter()
+        .filter_map(|&n| by_index.remove(&n).map(|bytes| (n, bytes)))
+        .collect();
+    let total = ordered.len();
+    let done_total = AtomicUsize::new(0);
+    let skipped = AtomicUsize::new(0);
+    let refused = AtomicUsize::new(0);
+    let loaded_before = super::library::LOADED.load(Ordering::Relaxed);
+    let made_before = super::library::MADE.load(Ordering::Relaxed);
+    let workers = jobs.clamp(1, 32);
+
+    for chunk in ordered.chunks(LIBRARY_CHECKPOINT) {
+        let next = AtomicUsize::new(0);
+        std::thread::scope(|s| {
+            for _ in 0..workers.min(chunk.len()) {
+                s.spawn(|| {
+                    let Ok(mut file) = std::fs::File::open(dir.join(SHADERS)) else { return };
+                    let mut read = |hash: &[u8; 32]| {
+                        let &(_, at, len) = places.get(hash)?;
+                        let mut bytes = vec![0; len as usize];
+                        file.seek(SeekFrom::Start(at)).ok()?;
+                        file.read_exact(&mut bytes).ok()?;
+                        Some(bytes)
+                    };
+                    while let Some((_, entry)) = chunk.get(next.fetch_add(1, Ordering::Relaxed)) {
+                        match parse(entry, &mut read) {
+                            Some((shaders, g)) => {
+                                if super::skipped_shader_in(&shaders).is_some() {
+                                    skipped.fetch_add(1, Ordering::Relaxed);
+                                } else if HostPipeline::new(&shaders, g.as_deref()).is_none() {
+                                    refused.fetch_add(1, Ordering::Relaxed);
+                                }
+                            }
+                            None => {
+                                refused.fetch_add(1, Ordering::Relaxed);
+                            }
+                        }
+                        let count = done_total.fetch_add(1, Ordering::Relaxed) + 1;
+                        if count.is_multiple_of(1000) || count == total {
+                            let loaded = super::library::LOADED.load(Ordering::Relaxed) - loaded_before;
+                            let made = super::library::MADE.load(Ordering::Relaxed) - made_before;
+                            on_progress(count, total, loaded, made);
+                        }
+                    }
+                });
+            }
+        });
+        super::library::save(true);
+        let saved_indices: Vec<usize> = chunk.iter().map(|(n, _)| *n).collect();
+        on_saved(&saved_indices);
+    }
+
+    LibraryBuild {
+        loaded: super::library::LOADED.load(Ordering::Relaxed) - loaded_before,
+        made: super::library::MADE.load(Ordering::Relaxed) - made_before,
+        skipped: skipped.load(Ordering::Relaxed),
+        refused: refused.load(Ordering::Relaxed),
+        bytes: super::library::size_bytes(),
+    }
 }
 
 /// Makes the host pipelines of those of `which` (numbers in the file) and

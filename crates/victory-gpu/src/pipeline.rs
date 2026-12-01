@@ -675,7 +675,7 @@ fn parse_skip_hashes(value: &str) -> Vec<String> {
 }
 
 #[cfg(windows)]
-fn skipped_shader_in(shaders: &[Arc<Shader>]) -> Option<&str> {
+pub(super) fn skipped_shader_in(shaders: &[Arc<Shader>]) -> Option<&str> {
     static HASHES: OnceLock<Vec<String>> = OnceLock::new();
     let hashes = HASHES.get_or_init(|| {
         let value = std::env::var("VICTORY_SKIP_PIPELINES").unwrap_or_default();

@@ -49,7 +49,7 @@ fn select_pipelines(
     all
 }
 
-pub fn run(jobs: Option<usize>, limit: Option<usize>, again: bool, used: bool, these: Option<String>) -> Result<()> {
+pub fn run(jobs: Option<usize>, limit: Option<usize>, again: bool, used: bool, library: bool, these: Option<String>) -> Result<()> {
     let dir = folder()?;
     if let Some(these) = these {
         return make(&dir, &these);
@@ -87,52 +87,141 @@ pub fn run(jobs: Option<usize>, limit: Option<usize>, again: bool, used: bool, t
         bad.len(),
         all.len()
     );
-    // Nothing to do (a new install has no pipeline book yet): not an error,
-    // the launcher runs this before every start.
-    if all.is_empty() {
+    if !all.is_empty() {
+        let state = Mutex::new((Vec::<f64>::new(), 0usize, 0usize));
+        let done_out = Mutex::new(std::fs::OpenOptions::new().create(true).append(true).open(&done_file)?);
+        // (Read back by the runs: these are made beside the others, not before.)
+        let slow_out = Mutex::new(std::fs::OpenOptions::new().create(true).append(true).open(dir.join("slow-pipelines.txt"))?);
+        let bad_out = Mutex::new(std::fs::OpenOptions::new().create(true).append(true).open(&bad_file)?);
+        run_batches(
+            &all,
+            jobs,
+            start_worker,
+            |n, ms, there| {
+                if ms >= SLOW_MS {
+                    let _ = writeln!(lock(&slow_out), "\n{} {ms:.0}", keys[n]);
+                }
+                let mut state = lock(&state);
+                state.0.push(ms);
+                state.1 += usize::from(!there);
+                let count = state.0.len();
+                if count.is_multiple_of(1000) {
+                    println!("{count} of {}, {:.0} s", all.len(), began.elapsed().as_secs_f64());
+                }
+                drop(state);
+                let _ = writeln!(lock(&done_out), "{fingerprint} {}", keys[n]);
+            },
+            |n, why| {
+                println!("pipeline {n} {}: {why}", keys[n]);
+                let _ = writeln!(lock(&bad_out), "{}", known::format_bad_entry(&keys[n], &fingerprint, &why));
+                lock(&state).2 += 1;
+            },
+        )?;
+        let (mut times, refused, crashed) = state.into_inner().unwrap_or_else(|e| e.into_inner());
+        times.sort_by(f64::total_cmp);
+        let at = |q: f64| times.get((times.len() as f64 * q) as usize).copied().unwrap_or(0.0);
+        println!(
+            "{} made in {:.0} s ({refused} have no host pipeline, {crashed} ended their process); ms each: median {:.1}, p90 {:.1}, p99 {:.1}, most {:.0}, sum {:.0} s",
+            times.len(),
+            began.elapsed().as_secs_f64(),
+            at(0.5),
+            at(0.9),
+            at(0.99),
+            times.last().copied().unwrap_or(0.0),
+            times.iter().sum::<f64>() / 1e3
+        );
+    }
+    if library && !keys.is_empty() {
+        warm_library(&dir, &keys, &early, &fingerprint, jobs, limit, again, used)?;
+    }
+    Ok(())
+}
+
+/// Persists all non-crashing known pipelines into `host-pipelines.bin` so
+/// runs can load them directly even if the driver's external shader cache
+/// evicts older entries.
+fn warm_library(
+    dir: &Path,
+    keys: &[String],
+    early: &HashSet<&str>,
+    fingerprint: &str,
+    jobs: usize,
+    limit: Option<usize>,
+    again: bool,
+    used: bool,
+) -> Result<()> {
+    let (available, existed) = known::open_library(dir);
+    if !available {
+        println!("pipeline library disabled or unavailable; skipping --library");
         return Ok(());
     }
-    let state =Mutex::new((Vec::<f64>::new(), 0usize, 0usize));
-    let done_out = Mutex::new(std::fs::OpenOptions::new().create(true).append(true).open(&done_file)?);
-    // (Read back by the runs: these are made beside the others, not before.)
-    let slow_out = Mutex::new(std::fs::OpenOptions::new().create(true).append(true).open(dir.join("slow-pipelines.txt"))?);
-    let bad_out = Mutex::new(std::fs::OpenOptions::new().create(true).append(true).open(&bad_file)?);
-    run_batches(
-        &all,
-        jobs,
-        start_worker,
-        |n, ms, there| {
-            if ms >= SLOW_MS {
-                let _ = writeln!(lock(&slow_out), "\n{} {ms:.0}", keys[n]);
-            }
-            let mut state = lock(&state);
-            state.0.push(ms);
-            state.1 += usize::from(!there);
-            let count = state.0.len();
-            if count.is_multiple_of(1000) {
-                println!("{count} of {}, {:.0} s", all.len(), began.elapsed().as_secs_f64());
-            }
-            drop(state);
-            let _ = writeln!(lock(&done_out), "{fingerprint} {}", keys[n]);
-        },
-        |n, why| {
-            println!("pipeline {n} {}: {why}", keys[n]);
-            let _ = writeln!(lock(&bad_out), "{}", known::format_bad_entry(&keys[n], &fingerprint, &why));
-            lock(&state).2 += 1;
-        },
-    )?;
-    let (mut times, refused, crashed) = state.into_inner().unwrap_or_else(|e| e.into_inner());
-    times.sort_by(f64::total_cmp);
-    let at = |q: f64| times.get((times.len() as f64 * q) as usize).copied().unwrap_or(0.0);
+    let bad: HashSet<String> = if known::bad_list_disabled() {
+        HashSet::new()
+    } else {
+        let text = std::fs::read_to_string(dir.join(known::WARM_BAD_FILE)).unwrap_or_default();
+        known::parse_bad_keys(&text, fingerprint)
+    };
+    let lib_done_file = dir.join(known::WARM_LIB_DONE_FILE);
+    let lib_listed = if existed && !again {
+        std::fs::read_to_string(&lib_done_file).unwrap_or_default()
+    } else {
+        String::new()
+    };
+    let mut lib_done: HashSet<&str> = HashSet::new();
+    for line in lib_listed.lines() {
+        if let Some((of, key)) = line.split_once(' ')
+            && of == fingerprint
+        {
+            lib_done.insert(key);
+        }
+    }
+    // Stage 1 already refreshed `warm-bad.txt` (including on `--again`), so always
+    // skip known crashing pipelines when populating the in-process library; `lib_done`
+    // is already empty when `again || !existed`.
+    let pending = select_pipelines(keys, &lib_done, &bad, early, false, used, limit);
+    let threads = jobs.min(12).max(1);
     println!(
-        "{} made in {:.0} s ({refused} have no host pipeline, {crashed} ended their process); ms each: median {:.1}, p90 {:.1}, p99 {:.1}, most {:.0}, sum {:.0} s",
-        times.len(),
+        "{} pipelines known, {} in library before ({fingerprint}), {} bad; {} to store in host-pipelines.bin, {threads} threads",
+        keys.len(),
+        lib_done.len(),
+        bad.len(),
+        pending.len()
+    );
+    if pending.is_empty() {
+        return Ok(());
+    }
+    let began = Instant::now();
+    let mut lib_out = std::fs::OpenOptions::new()
+        .create(true)
+        .write(true)
+        .append(existed && !again)
+        .truncate(!existed || again)
+        .open(&lib_done_file)?;
+    let summary = known::build_library(
+        dir,
+        &pending,
+        threads,
+        |done, total, loaded, made| {
+            println!(
+                "library: {done} of {total} (loaded {loaded}, compiled {made}), {:.0} s",
+                began.elapsed().as_secs_f64()
+            );
+        },
+        |saved_indices| {
+            for &n in saved_indices {
+                let _ = writeln!(lib_out, "{fingerprint} {}", keys[n]);
+            }
+            let _ = lib_out.flush();
+        },
+    );
+    println!(
+        "host-pipelines.bin ready ({:.1} MB) in {:.0} s ({} loaded, {} compiled, {} skipped, {} refused)",
+        summary.bytes as f64 / (1024.0 * 1024.0),
         began.elapsed().as_secs_f64(),
-        at(0.5),
-        at(0.9),
-        at(0.99),
-        times.last().copied().unwrap_or(0.0),
-        times.iter().sum::<f64>() / 1e3
+        summary.loaded,
+        summary.made,
+        summary.skipped,
+        summary.refused
     );
     Ok(())
 }

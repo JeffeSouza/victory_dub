@@ -661,7 +661,7 @@ extern "C" fn ffxDispatch(context: *mut *mut c_void, desc: *mut Header) -> u32 {
         );
         return PARAMETER;
     };
-    let live = ctx.live.lock().unwrap_or_else(|e| e.into_inner());
+    let mut live = ctx.live.lock().unwrap_or_else(|e| e.into_inner());
     if !*live {
         return PARAMETER;
     }
@@ -678,6 +678,23 @@ extern "C" fn ffxDispatch(context: *mut *mut c_void, desc: *mut Header) -> u32 {
         return PARAMETER;
     };
     let list = dispatch.list.cast::<Object>().cast_const();
+    if record_later() {
+        drop(live);
+        let later = Later {
+            // SAFETY: the title's context slot, read above.
+            slot: unsafe { *context },
+            ctx: ctx.clone(),
+            dispatch,
+            output_size,
+        };
+        if victory_gpu::external::record_later(list, move |list| later.run(list, host)) {
+            return OK;
+        }
+        live = ctx.live.lock().unwrap_or_else(|e| e.into_inner());
+        if !*live {
+            return PARAMETER;
+        }
+    }
     victory_gpu::external::record(list, |list| {
         record_dispatch(list, host, context, &ctx, &mut dispatch, output_size)
     })
@@ -688,6 +705,38 @@ extern "C" fn ffxDispatch(context: *mut *mut c_void, desc: *mut Header) -> u32 {
         );
         PARAMETER
     })
+}
+
+/// Whether an upscaling is recorded where the list's translation reaches it
+/// instead of in the title's call, which then waits for everything the list
+/// recorded before to be translated (`VICTORY_FFX_LATER=0`: in the call).
+fn record_later() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var("VICTORY_FFX_LATER").map_or(true, |v| v.trim() != "0"))
+}
+
+/// An upscaling to record when its list's translation reaches it.
+struct Later {
+    slot: *mut c_void,
+    ctx: Arc<Context>,
+    dispatch: DispatchUpscale,
+    output_size: [u32; 2],
+}
+
+// SAFETY: the pointers name the title's objects and the SDK context, which
+// live while the list that records them does (as for any recorded command).
+unsafe impl Send for Later {}
+
+impl Later {
+    fn run(mut self, list: &victory_gpu::external::Recording<'_>, host: &Host) {
+        let live = self.ctx.live.lock().unwrap_or_else(|e| e.into_inner());
+        if !*live {
+            return;
+        }
+        let mut slot = self.slot;
+        record_dispatch(list, host, &raw mut slot, &self.ctx, &mut self.dispatch, self.output_size);
+        drop(live);
+    }
 }
 
 fn record_dispatch(

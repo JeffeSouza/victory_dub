@@ -248,6 +248,19 @@ fn inline_f16(c: u8) -> u32 {
     ][usize::from(c - 240)]
 }
 
+/// The bits of inline float constant `c` (240..=248) in a 64-bit operand,
+/// integer or float: the double. LLVM's AMDGPU disassembler decodes these
+/// codes with one table for its 64-bit integer and float operand types, and
+/// its code generator encodes a 64-bit integer with those bits as the
+/// constant. 1/(2 pi) is 0x3fc45f306dc9c882, LLVM's value (`1.0 / TAU`
+/// gives 0x3fc45f306dc9c883).
+fn inline_f64(c: u8) -> u64 {
+    match c {
+        248 => 0x3FC4_5F30_6DC9_C882,
+        _ => [0.5f64, -0.5, 1.0, -1.0, 2.0, -2.0, 4.0, -4.0][usize::from(c - 240)].to_bits(),
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Numeric {
     Unorm,
@@ -2011,6 +2024,7 @@ impl<'a> Lower<'a> {
         if let StageIo::Cs(cs) = x.native.io {
             s.threads = Some(cs.threads);
             s.lds_dwords = cs.lds_bytes() / 4;
+            s.lds_program = s.lds_dwords;
             // Code reading other lanes needs the console's wave size and
             // lane order; so do lane masks read as numbers, and LDS shared
             // within one wave, where the console compiler leaves out barriers.
@@ -2182,6 +2196,7 @@ impl<'a> Lower<'a> {
             }
             s.threads = Some([ms.threads, 1, 1]);
             s.lds_dwords = ms.lds_bytes.div_ceil(4);
+            s.lds_program = s.lds_dwords;
             s.mesh = Some(super::shader::Mesh {
                 max_vertices: ms.max_vertices,
                 max_primitives: ms.max_primitives,
@@ -3776,9 +3791,18 @@ impl<'a> Lower<'a> {
     /// With `store`, a page that is not to be written ([`super::shader::MEMORY_READ_ONLY`])
     /// is the null view.
     fn memory(&mut self, lo: V, hi: V, guard: Option<V>, store: bool) -> (V, V) {
-        use super::shader::{MEMORY_FAULTS, MEMORY_PAGES, MEMORY_READ_ONLY, SLOT_FAULTS, SLOT_MEMORY, USER_MEMORY_BASE};
+        let page = self.memory_page(lo, hi);
+        let (slot, start, there) = self.memory_entry(page, guard, store);
+        self.page_there = Some(there);
+        self.memory_view(slot, start, lo)
+    }
+
+    /// The number of the 64 KiB page of the address `lo`, `hi`: its entry in
+    /// the directory.
+    fn memory_page(&mut self, lo: V, hi: V) -> V {
+        use super::shader::MEMORY_PAGES;
         let c = self.cur;
-        let (i32t, res) = (self.s.t.i32, self.s.t.res_ret);
+        let i32t = self.s.t.i32;
         let k = |l: &mut Self, v: u32| l.s.m.i32(v);
         let (k16, k8) = (k(self, 16), k(self, 0xFF));
         let low = self.s.m.bin(c, Bin::LShr, lo, k16);
@@ -3792,6 +3816,20 @@ impl<'a> Lower<'a> {
             .s
             .op(c, "binary.i32", Attr::ReadNone, i32t, 40, &[page, last]);
         self.s.m.tag(page, Tag::Clamp);
+        page
+    }
+
+    /// The look in the directory for `page` ([`Lower::memory_page`]): the
+    /// heap slot of the view of the copy that holds it (the null view's
+    /// without a copy, and with `store` for a page that is not to be
+    /// written), the page's first byte in that view, and whether there is a
+    /// copy. Leaves the number of a page without one for the host, for lanes
+    /// that run (`guard`). Goes on in another block.
+    fn memory_entry(&mut self, page: V, guard: Option<V>, store: bool) -> (V, V, V) {
+        use super::shader::{MEMORY_FAULTS, MEMORY_READ_ONLY, SLOT_FAULTS, SLOT_MEMORY, USER_MEMORY_BASE};
+        let c = self.cur;
+        let (i32t, res) = (self.s.t.i32, self.s.t.res_ret);
+        let k = |l: &mut Self, v: u32| l.s.m.i32(v);
         let k3 = k(self, 3);
         let at = self.s.m.bin(c, Bin::Shl, page, k3);
         let directory = self.s.root_srv_handle(SLOT_MEMORY);
@@ -3837,7 +3875,7 @@ impl<'a> Lower<'a> {
         );
         self.end_guarded(noting, &[]);
         let c = self.cur;
-        self.page_there = Some(self.s.m.cmp(c, pred::NE, copy, zero));
+        let there = self.s.m.cmp(c, pred::NE, copy, zero);
         let copy = if store {
             let closed = self.s.m.cmp(c, pred::SLT, number, zero);
             self.s.m.select(c, closed, zero, copy)
@@ -3846,14 +3884,181 @@ impl<'a> Lower<'a> {
         };
         let base = self.host_word(RootType::Other(USER_MEMORY_BASE), 0, 0);
         let slot = self.s.m.bin(c, Bin::Add, base, copy);
+        (slot, start, there)
+    }
+
+    /// The raw view at heap slot `slot` and the byte in it of the address
+    /// whose low dword is `lo`, for a page that begins at byte `start` there
+    /// ([`Lower::memory_entry`]).
+    fn memory_view(&mut self, slot: V, start: V, lo: V) -> (V, V) {
+        let c = self.cur;
         // The builder's threads read what others of the dispatch wrote (a
         // refit climbs from children to parents): globally coherent.
-        let coherent = if crate::spill::is_spilled(self.x.native) { 0x4000 } else { 0 };
-        let h = self.s.heap_handle(c, slot, false, true, (11 | 0x1000 | coherent, 0));
-        let k64k = k(self, 0xFFFF);
+        let h = self.memory_handle(c, slot);
+        let k64k = self.s.m.i32(0xFFFF);
         let within = self.s.m.bin(c, Bin::And, lo, k64k);
         let byte = self.s.m.bin(c, Bin::Add, start, within);
         (h, byte)
+    }
+
+    /// `n` dwords at `byte` of the raw view `h`, read by one call.
+    fn memory_words(&mut self, h: V, byte: V, n: u8) -> Vec<V> {
+        let c = self.cur;
+        let (iu, align) = (self.s.m.undef(self.s.t.i32), self.s.m.i32(4));
+        let mask = self.s.m.i8((1u8 << n) - 1);
+        let r = self.s.op(
+            c,
+            "rawBufferLoad.f32",
+            Attr::ReadOnly,
+            self.s.t.res_ret,
+            139,
+            &[h, byte, iu, mask, align],
+        );
+        (0..n)
+            .map(|k| {
+                let x = self.s.m.extract(c, r, u32::from(k));
+                self.as_int(x)
+            })
+            .collect()
+    }
+
+    /// [`Lower::memory_peel_words`]' read of four dwords at byte `byte` of the
+    /// copy whose raw view `raw` is at the (uniform) heap slot `slot`, with
+    /// `VICTORY_MEMORY_UINT4=1`: a lane whose byte lies on 16 reads element
+    /// `byte / 16` of the copy's structured view of 16-byte elements
+    /// ([`super::MEMORY_STRUCTURED`] slots on), which the host's translation
+    /// reads as one vector (the raw view's read, whatever alignment it is
+    /// said to have, becomes four dword reads); any other lane reads the raw
+    /// view. Goes on in another block.
+    fn memory_uint4_words(&mut self, slot: V, raw: V, byte: V, coherent: u32) -> Vec<V> {
+        let i32t = self.s.t.i32;
+        let head = self.cur;
+        let (k15, zero) = (self.s.m.i32(15), self.s.m.i32(0));
+        let low = self.s.m.bin(head, Bin::And, byte, k15);
+        let aligned = self.s.m.cmp(head, pred::EQ, low, zero);
+        let (whole, part, join) = (self.s.m.new_block(), self.s.m.new_block(), self.s.m.new_block());
+        self.s.m.terminate(head, Term::CondBr(aligned, whole, part));
+        // On 16: one element of the structured view.
+        self.cur = whole;
+        let run = self.s.m.i32(super::MEMORY_STRUCTURED);
+        let at = self.s.m.bin(whole, Bin::Add, slot, run);
+        let h = self.s.heap_handle(whole, at, false, false, (12 | 0x1000 | coherent, 16));
+        let k4 = self.s.m.i32(4);
+        let index = self.s.m.bin(whole, Bin::LShr, byte, k4);
+        let (mask, align) = (self.s.m.i8(0xF), self.s.m.i32(16));
+        let r = self.s.op(
+            whole,
+            "rawBufferLoad.f32",
+            Attr::ReadOnly,
+            self.s.t.res_ret,
+            139,
+            &[h, index, zero, mask, align],
+        );
+        let whole_words: Vec<V> = (0..4)
+            .map(|k| {
+                let x = self.s.m.extract(whole, r, k);
+                self.as_int(x)
+            })
+            .collect();
+        self.s.m.terminate(whole, Term::Br(join));
+        // Anywhere else: the raw view, as without the switch.
+        self.cur = part;
+        let part_words = self.memory_words(raw, byte, 4);
+        let part_end = self.cur;
+        self.s.m.terminate(part_end, Term::Br(join));
+        self.cur = join;
+        whole_words
+            .iter()
+            .zip(&part_words)
+            .map(|(&w, &p)| {
+                let phi = self.s.m.phi(join, i32t);
+                self.s.m.set_phi(phi, vec![(w, whole), (p, part_end)]);
+                phi
+            })
+            .collect()
+    }
+
+    /// The handle of the raw view of title memory at heap slot `slot`, made
+    /// in `block`.
+    fn memory_handle(&mut self, block: usize, slot: V) -> V {
+        let coherent = if crate::spill::is_spilled(self.x.native) { 0x4000 } else { 0 };
+        self.s.heap_handle(block, slot, false, true, (11 | 0x1000 | coherent, 0))
+    }
+
+    /// Whether this program's loads by address take their view by a loop
+    /// over the wave's distinct copies ([`Lower::memory_peel_words`]):
+    /// `VICTORY_MEMORY_PEEL=1` (loads of two dwords or more) or `=2` (all),
+    /// in programs that walk the title's structures (not the structure
+    /// builder's).
+    fn memory_peels(&self, n: u8) -> bool {
+        let level = super::memory_peel();
+        (level >= 2 || (level == 1 && n > 1)) && !crate::spill::is_spilled(self.x.native)
+    }
+
+    /// `n` dwords at byte `byte` of the raw view at heap slot `slot` (which
+    /// differs between lanes), read with one view per distinct slot in the
+    /// wave: each turn takes the wave's smallest slot not yet read (a
+    /// wave-wide minimum, so the view's index is uniform and the view needs
+    /// no per-load waterfall), and the lanes holding it read. The wave
+    /// operations sit where every lane runs (the loop's head and latch), so
+    /// nothing hangs on how lanes reconverge. Goes on in another block.
+    fn memory_peel_words(&mut self, slot: V, byte: V, n: u8, guard: Option<V>) -> Vec<V> {
+        let (i1t, i32t) = (self.s.t.i1, self.s.t.i32);
+        let pre = self.cur;
+        let (head, body, latch, exit) =
+            (self.s.m.new_block(), self.s.m.new_block(), self.s.m.new_block(), self.s.m.new_block());
+        self.s.m.terminate(pre, Term::Br(head));
+        // Head: the smallest slot of the lanes not done.
+        let done = self.s.m.phi(head, i1t);
+        let olds: Vec<V> = (0..n).map(|_| self.s.m.phi(head, i32t)).collect();
+        let none = self.s.m.i32(u32::MAX);
+        let candidate = self.s.m.select(head, done, none, slot);
+        let (min, unsigned) = (self.s.m.i8(2), self.s.m.i8(1));
+        let turn = self.s.op(head, "waveActiveOp.i32", Attr::NoUnwind, i32t, 119, &[candidate, min, unsigned]);
+        let yes = self.s.m.bool(true);
+        let waiting = self.s.m.bin(head, Bin::Xor, done, yes);
+        let same = self.s.m.cmp(head, pred::EQ, slot, turn);
+        let mine = self.s.m.bin(head, Bin::And, waiting, same);
+        let done_after = self.s.m.bin(head, Bin::Or, done, mine);
+        self.s.m.terminate(head, Term::CondBr(mine, body, latch));
+        // Body: this turn's lanes read through the one view.
+        let coherent = if crate::spill::is_spilled(self.x.native) { 0x4000 } else { 0 };
+        let h = self.s.heap_handle(body, turn, false, false, (11 | 0x1000 | coherent, 0));
+        self.cur = body;
+        let read = if n == 4 && super::memory_uint4() {
+            self.memory_uint4_words(turn, h, byte, coherent)
+        } else {
+            self.memory_words(h, byte, n)
+        };
+        let body_end = self.cur;
+        self.s.m.terminate(body_end, Term::Br(latch));
+        // Latch: go round while any lane is left.
+        let news: Vec<V> = read
+            .iter()
+            .zip(&olds)
+            .map(|(&r, &o)| {
+                let phi = self.s.m.phi(latch, i32t);
+                self.s.m.set_phi(phi, vec![(r, body_end), (o, head)]);
+                phi
+            })
+            .collect();
+        let left = self.s.m.bin(latch, Bin::Xor, done_after, yes);
+        let more = self.s.op(latch, "waveAnyTrue", Attr::NoUnwind, i1t, 113, &[left]);
+        self.s.m.terminate(latch, Term::CondBr(more, head, exit));
+        // Lanes whose result is not kept (`guard` false) start done: they
+        // add no turns of their own.
+        let start = match guard {
+            Some(g) => self.s.m.bin(pre, Bin::Xor, g, yes),
+            None => self.s.m.bool(false),
+        };
+        self.s.m.set_phi(done, vec![(start, pre), (done_after, latch)]);
+        let iu = self.s.m.undef(i32t);
+        for (&o, &v) in olds.iter().zip(&news) {
+            self.s.m.set_phi(o, vec![(iu, pre), (v, latch)]);
+        }
+        self.s.flags |= flags::WAVE_OPS;
+        self.cur = exit;
+        news
     }
 
     /// The title address in the root view `src` is built around, in a program
@@ -3956,6 +4161,19 @@ impl<'a> Lower<'a> {
             let Some(Operand::Vector { reg, .. }) = *dst else {
                 return Err("a global load result");
             };
+            if self.memory_peels(n) {
+                let page = self.memory_page(lo, hi);
+                let (slot, start, there) = self.memory_entry(page, guard, false);
+                self.page_there = Some(there);
+                let k64k = self.s.m.i32(0xFFFF);
+                let within = self.s.m.bin(self.cur, Bin::And, lo, k64k);
+                let byte = self.s.m.bin(self.cur, Bin::Add, start, within);
+                let words = self.memory_peel_words(slot, byte, n, guard);
+                for (k, x) in words.into_iter().enumerate() {
+                    self.write(inst, Reg::V(reg + k as u8), x, guard);
+                }
+                return Ok(());
+            }
             let (h, byte) = self.memory(lo, hi, guard, false);
             let c = self.cur;
             let mask = self.s.m.i8((1u8 << n) - 1);
@@ -5861,16 +6079,36 @@ impl<'a> Lower<'a> {
             return Err("LDS the program does not allocate");
         }
         let a = self.vgprs(inst, addr.as_ref().ok_or("an LDS address")?, 1)?[0];
-        // shortcut: LDS addresses are taken as dword-aligned and in bounds
-        // (out-of-bounds console accesses read 0 and drop writes).
-        let dword = |l: &mut Self, bytes: u32| -> V {
+        // shortcut: LDS addresses are taken as aligned to what they access.
+        // The address is `addr + offset` in 32 bits (it wraps). Each dword
+        // comes with whether it lies in the program's own LDS: the console
+        // reads 0 past it and drops writes there. The host index stays in
+        // the group-shared array, where an index past it is refused by the
+        // validator when it is a constant and is undefined when computed.
+        // The bound is the program's allocation, not `lds_dwords`: dwords
+        // the translation keeps after it are not the program's.
+        let own = self.s.lds_program;
+        let dword = |l: &mut Self, bytes: u32| -> (V, V) {
             let c = l.cur;
             let o = l.s.m.i32(bytes);
             let at = l.s.m.bin(c, Bin::Add, a, o);
             let two = l.s.m.i32(2);
             let index = l.s.m.bin(c, Bin::LShr, at, two);
+            let n = l.s.m.i32(own);
+            let inside = l.s.m.cmp(c, pred::IULT, index, n);
+            let zero = l.s.m.i32(0);
+            let index = l.s.m.select(c, inside, index, zero);
+            l.s.m.tag(index, Tag::Clamp);
             let lds = l.s.lds();
-            l.s.m.element(c, lds, index)
+            (l.s.m.element(c, lds, index), inside)
+        };
+        // A lane accesses the LDS where its guard holds and the dword is in
+        // the program's LDS.
+        let on = |l: &mut Self, inside: V| -> V {
+            match guard {
+                Some(g) => l.s.m.bin(l.cur, Bin::And, g, inside),
+                None => inside,
+            }
         };
         let width = |n: &str| match n.rsplit('_').next() {
             Some("b64") => 2,
@@ -5904,7 +6142,7 @@ impl<'a> Lower<'a> {
                 || name.ends_with("_d16_hi")
         });
         if let Some(bits) = sub {
-            let p = dword(self, offset);
+            let (p, inside) = dword(self, offset);
             let o = self.s.m.i32(offset);
             let at = self.s.m.bin(c, Bin::Add, a, o);
             let three = self.s.m.i32(3);
@@ -5914,6 +6152,8 @@ impl<'a> Lower<'a> {
             if name.starts_with("ds_read") {
                 let reg = dst_reg.ok_or("an LDS read result")?;
                 let w = self.s.m.load(c, p);
+                let zero = self.s.m.i32(0);
+                let w = self.s.m.select(c, inside, w, zero);
                 let x = self.s.m.bin(c, Bin::LShr, w, sh);
                 let x = if base.contains("_i") {
                     let k = self.s.m.i32(32 - bits);
@@ -5956,7 +6196,8 @@ impl<'a> Lower<'a> {
                 let ones = self.s.m.i32(u32::MAX);
                 let keep = self.s.m.bin(c, Bin::Xor, m, ones);
                 use super::bitcode::Rmw;
-                let at = self.begin_guarded(guard);
+                let g = on(self, inside);
+                let at = self.begin_guarded(Some(g));
                 self.s.m.atomic(self.cur, Rmw::And, p, keep);
                 self.s.m.atomic(self.cur, Rmw::Or, p, x);
                 self.end_guarded(at, &[]);
@@ -5975,8 +6216,10 @@ impl<'a> Lower<'a> {
             let mut n = 0;
             for (off, w) in elements {
                 for k in 0..w {
-                    let p = dword(self, off + 4 * k);
+                    let (p, inside) = dword(self, off + 4 * k);
                     let x = self.s.m.load(self.cur, p);
+                    let zero = self.s.m.i32(0);
+                    let x = self.s.m.select(self.cur, inside, x, zero);
                     self.write(inst, Reg::V(reg + n), x, guard);
                     n += 1;
                 }
@@ -5998,12 +6241,13 @@ impl<'a> Lower<'a> {
                     stores.push((off + 4 * k as u32, x));
                 }
             }
-            let at = self.begin_guarded(guard);
             for (off, x) in stores {
-                let p = dword(self, off);
+                let (p, inside) = dword(self, off);
+                let g = on(self, inside);
+                let at = self.begin_guarded(Some(g));
                 self.s.m.store(self.cur, p, x);
+                self.end_guarded(at, &[]);
             }
-            self.end_guarded(at, &[]);
             return Ok(());
         }
         // Atomics: the old value returns with `_rtn`.
@@ -6036,13 +6280,21 @@ impl<'a> Lower<'a> {
             Some((_, v)) => self.i32_of(v).unwrap_or(self.s.m.i32(0)),
             None => self.s.m.i32(0),
         };
-        let p = dword(self, offset);
+        let (p, inside) = dword(self, offset);
+        // Lanes the guard leaves out keep the old register; lanes past the
+        // program's LDS read 0.
+        let zero = self.s.m.i32(0);
+        let outside = match guard {
+            Some(g) => self.s.m.select(self.cur, g, zero, outside),
+            None => zero,
+        };
+        let g = on(self, inside);
         if let Some(max) = match op.as_str() {
             "max_f32" => Some(true),
             "min_f32" => Some(false),
             _ => None,
         } {
-            let at = self.begin_guarded(guard);
+            let at = self.begin_guarded(Some(g));
             let r = self.lds_float_min_max(p, v0, max);
             let r = self.end_guarded(at, &[(r, outside)])[0];
             if let Some(reg) = dst_reg {
@@ -6050,7 +6302,7 @@ impl<'a> Lower<'a> {
             }
             return Ok(());
         }
-        let at = self.begin_guarded(guard);
+        let at = self.begin_guarded(Some(g));
         let r = match rmw {
             Some(op) => self.s.m.atomic(self.cur, op, p, v0),
             // Compare with data0, store data1.
@@ -6418,12 +6670,17 @@ impl<'a> Lower<'a> {
             l.operand(inst, op)
         };
         let sext16 = |l: &mut Self| l.s.m.i32(i32::from(imm.unwrap_or(0) as i16) as u32);
-        // Dword `h` of 64-bit source `k` (inline constants sign-extend).
+        // Dword `h` of 64-bit source `k` (integer inline constants
+        // sign-extend, float ones are doubles: `inline_f64`).
         let half = |l: &mut Self, k: usize, h: u8| -> Result<V, Why> {
             match src.get(k) {
                 Some(&Operand::Scalar { code, .. }) if code != NULL => {
                     let v = inst.read(Reg::S(code + h)).ok_or("an unread operand")?;
                     l.i32_of(v)
+                }
+                Some(&Operand::Const(code @ 240..=248)) => {
+                    let bits = inline_f64(code) >> (32 * u32::from(h));
+                    Ok(l.s.m.i32(bits as u32))
                 }
                 Some(op) if h == 0 => l.operand(inst, op),
                 Some(Operand::Const(k)) => {
@@ -8877,11 +9134,19 @@ impl<'a> Lower<'a> {
                 let b = self.s.m.cast(c, Cast::ZExt, b, i64t);
                 let product = self.s.m.bin(c, Bin::Mul, a, b);
                 let r = self.s.m.bin(c, Bin::Add, product, x);
-                let carry = self.s.m.cmp(c, pred::IULT, r, x);
                 let Some(Operand::Vector { reg, .. }) = v.dst else {
                     return Err("a 64-bit result");
                 };
                 let (lo, hi) = self.split64(r);
+                // The carry is `r < c` (unsigned), on the dwords: as one i64
+                // compare, AMD's D3D12 compiler answers wrong where c shares a
+                // register with the second factor (RX 7900 XT); WARP is right.
+                let (xlo, xhi) = self.split64(x);
+                let hi_lt = self.s.m.cmp(c, pred::IULT, hi, xhi);
+                let hi_eq = self.s.m.cmp(c, pred::EQ, hi, xhi);
+                let lo_lt = self.s.m.cmp(c, pred::IULT, lo, xlo);
+                let lo_lt = self.s.m.bin(c, Bin::And, hi_eq, lo_lt);
+                let carry = self.s.m.bin(c, Bin::Or, hi_lt, lo_lt);
                 self.write(inst, Reg::V(reg), lo, guard);
                 self.write(inst, Reg::V(reg + 1), hi, guard);
                 if let Some(Operand::Scalar { code, .. }) = v.carry
@@ -9537,13 +9802,41 @@ impl<'a> Lower<'a> {
                     _ => None,
                 };
                 const UNTRACKED: Why = "a select on an untracked mask";
-                let cond = match mask.and_then(|m| self.x.st.masks.get(&m).copied()) {
-                    Some(m) => self.boolean(m, c)?,
+                let st = self.x.st;
+                // A mask that only SCC values decide (an SCC select such as
+                // `s_cselect_b32 vcc_lo, -1, 0`, and scalar operations on
+                // such) or the constant 0 or -1: each lane takes its bit
+                // from its own SCC, as a uniform branch does, with no lane
+                // numbers.
+                let uniform = mask.and_then(|m| st.other.get(&m).copied()).filter(|&m| {
+                    let atoms = st.bools.support(m);
+                    atoms.iter().all(|a| matches!(a, Atom::Uniform(_)))
+                });
+                // Only 0 and -1: an inline constant sign-extends, so in
+                // wave64 too they are no lane and every lane.
+                let constant = match v.src.get(2) {
+                    Some(&Operand::Const(k)) => {
+                        crate::resource::inline(k).filter(|&x| x == 0 || x == u32::MAX)
+                    }
+                    _ => None,
+                };
+                let tracked = mask.and_then(|m| st.masks.get(&m).copied());
+                // An SCC with no value here (one a scalar operation on a
+                // lane mask set, which the lowering refuses) leaves the mask
+                // to the number path below, as before.
+                let uniform = match (tracked, uniform) {
+                    (None, Some(m)) => self.boolean(m, c).ok(),
+                    _ => None,
+                };
+                let cond = match (tracked, uniform, constant) {
+                    (Some(m), _, _) => self.boolean(m, c)?,
+                    (None, Some(x), _) => x,
+                    (None, None, Some(x)) => self.s.m.bool(x != 0),
                     // A mask the code holds as a number (a constant bit
                     // pattern: every other lane, every other pair...):
                     // this lane's bit of it. Exact where host lanes are
                     // the console's.
-                    None if self.mask_data == MaskData::Console => {
+                    (None, None, None) if self.mask_data == MaskData::Console => {
                         // Each host wave taken as a wave of its own has no
                         // console lane numbers to pick the bits by.
                         if self.local {
@@ -9565,7 +9858,7 @@ impl<'a> Lower<'a> {
                         self.cross_lane(false)?;
                         self.lane_bit(c, lo, hi)
                     }
-                    None => return Err(UNTRACKED),
+                    (None, None, None) => return Err(UNTRACKED),
                 };
                 if v.abs != 0 || v.neg != 0 {
                     let (a, bb) = (f(self, 0)?, f(self, 1)?);
@@ -9861,6 +10154,10 @@ impl<'a> Lower<'a> {
             Operand::Scalar { code, .. } if code != NULL => {
                 pair(self, Reg::S(code), Reg::S(code + 1))
             }
+            Operand::Const(k @ 240..=248) => {
+                let bits = inline_f64(k);
+                Ok((self.s.m.i32(bits as u32), self.s.m.i32((bits >> 32) as u32)))
+            }
             Operand::Const(k @ 128..=208) => {
                 let x = crate::resource::inline(k).ok_or("a special operand")?;
                 let hi = if (x as i32) < 0 { u32::MAX } else { 0 };
@@ -9877,7 +10174,8 @@ impl<'a> Lower<'a> {
         }
     }
 
-    /// A 64-bit source (a register pair; inline constants sign-extend).
+    /// A 64-bit source (a register pair; integer inline constants
+    /// sign-extend, float ones are doubles: [`inline_f64`]).
     fn src64(&mut self, inst: &Inst, k: usize) -> Result<V, Why> {
         let Fields::Valu(v) = &inst.fields else {
             unreachable!()
@@ -9899,6 +10197,7 @@ impl<'a> Lower<'a> {
             Operand::Scalar { code, .. } if code != NULL => {
                 pair(self, Reg::S(code), Reg::S(code + 1))
             }
+            Operand::Const(k @ 240..=248) => Ok(self.s.m.int_const(i64t, inline_f64(k) as i64)),
             Operand::Const(k @ 128..=208) => {
                 let x = crate::resource::inline(k).ok_or("a special operand")?;
                 Ok(self.s.m.int_const(i64t, i64::from(x as i32)))
@@ -9939,18 +10238,7 @@ impl<'a> Lower<'a> {
             }
             Operand::Const(128) => (self.s.m.i32(0), self.s.m.i32(0)),
             Operand::Const(c @ 240..=248) => {
-                const INLINE_F64: [f64; 9] = [
-                    0.5,
-                    -0.5,
-                    1.0,
-                    -1.0,
-                    2.0,
-                    -2.0,
-                    4.0,
-                    -4.0,
-                    1.0 / std::f64::consts::TAU,
-                ];
-                let bits = INLINE_F64[(c - 240) as usize].to_bits();
+                let bits = inline_f64(c);
                 (self.s.m.i32(bits as u32), self.s.m.i32((bits >> 32) as u32))
             }
             // GFX10 places a 32-bit literal in the high 32 bits of a 64-bit float operand.

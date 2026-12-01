@@ -578,7 +578,7 @@ pub fn build_tier_plan(root: &Path, hw: &HardwareInfo, s: &LauncherSettings) -> 
         env.insert("VICTORY_WINDOW_BUDGET_MB".into(), "512".into());
     }
 
-    env.insert("VICTORY_LIST_IDLE_MOST".into(), "384".into());
+    env.insert("VICTORY_LIST_IDLE_MOST".into(), if hw.ram_gb >= 24 { "512" } else { "384" }.into());
     env.insert("VICTORY_LIST_IDLE_TRIM_S".into(), "30".into());
     env.insert("VICTORY_LATE_WAIT_LISTS".into(), "384".into());
     env.insert("VICTORY_SNAPSHOT_POOL".into(), "24".into());
@@ -586,8 +586,22 @@ pub fn build_tier_plan(root: &Path, hw: &HardwareInfo, s: &LauncherSettings) -> 
     env.insert("VICTORY_STAGING_IDLE_MS".into(), "1000".into());
     env.insert("VICTORY_CARD_WINDOW_IDLE_MS".into(), "30000".into());
     env.insert("VICTORY_READ_KEEP_MB".into(), "8".into());
-    env.insert("VICTORY_SEND_SPARE_MB".into(), "128".into());
+    env.insert("VICTORY_SEND_SPARE_MB".into(), if hw.ram_gb >= 24 { "512" } else { "128" }.into());
     env.insert("VICTORY_SCRATCH_SPARE_MB".into(), "128".into());
+    // Wave 7: indexed texture due cursor (O(due) instead of O(10,000+) scan) +
+    // wave-uniform structured 16-byte vector loads for by-address memory walks.
+    env.insert("VICTORY_TEXTURE_DUE_CURSOR".into(), "1".into());
+    env.insert("VICTORY_MEMORY_PEEL".into(), "2".into());
+    env.insert("VICTORY_MEMORY_UINT4".into(), "1".into());
+    // When `warm --library` has persisted `host-pipelines.bin` on 24 GB+ RAM PCs,
+    // preload all pipelines at startup for 0 ms first-draw stutter in new areas.
+    let pipe_dir = root.join("cache").join("pipelines");
+    if hw.ram_gb >= 24
+        && pipe_dir.join("warm-lib-done.txt").exists()
+        && pipe_dir.join("host-pipelines.bin").exists()
+    {
+        env.insert("VICTORY_EARLY_ALL".into(), "1".into());
+    }
 
     // CPU threads
     let t = hw.threads;

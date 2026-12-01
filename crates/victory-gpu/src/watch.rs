@@ -362,6 +362,40 @@ impl Held<'_> {
         all.sort_unstable();
         all
     }
+
+    /// Whether any page in `[first, last)` has a recorded write strictly after
+    /// `since`, without allocating a `Vec`; their parts held.
+    fn any_after(&self, first: usize, last: usize, since: u64) -> bool {
+        if first >= last {
+            return false;
+        }
+        let (a, b) = (first >> SHARD_SHIFT, (last - 1) >> SHARD_SHIFT);
+        if a == b {
+            return self.shard(first).written.range(first..last).any(|(_, &w)| w > since);
+        }
+        if b - a < 4 * SHARDS {
+            for piece in a..=b {
+                let from = first.max(piece << SHARD_SHIFT);
+                let to = last.min((piece + 1) << SHARD_SHIFT);
+                if self.shard(from).written.range(from..to).any(|(_, &w)| w > since) {
+                    return true;
+                }
+            }
+            return false;
+        }
+        match self {
+            Held::Many { read, write, .. } => {
+                if write.is_empty() {
+                    read.iter().any(|s| s.written.range(first..last).any(|(_, &w)| w > since))
+                } else {
+                    write.iter().any(|s| s.written.range(first..last).any(|(_, &w)| w > since))
+                }
+            }
+            Held::OneRead(_, s) => s.written.range(first..last).any(|(_, &w)| w > since),
+            Held::OneWrite(_, s) => s.written.range(first..last).any(|(_, &w)| w > since),
+            Held::Empty => false,
+        }
+    }
 }
 
 /// Of the pages of a copy that were written after it took them (page number,
@@ -1476,6 +1510,108 @@ pub(crate) fn writes(start: usize, end: usize, guarded: bool) -> Option<(u64, Ve
     Some(answer)
 }
 
+/// Same asking and journal noting as [`writes`], returning `(now, written_after)`
+/// where `written_after` is true if any page in `[start, end)` has a write note
+/// strictly newer than `since` (or `since == 0`), avoiding per-check `Vec`
+/// allocations on texture refreshes.
+pub(crate) fn writes_since(start: usize, end: usize, guarded: bool, since: u64) -> Option<(u64, bool)> {
+    let (first, last) = (start / PAGE, end.div_ceil(PAGE));
+    let ahead = |j: &Journal| {
+        j.ahead.holds(first, last).then(|| {
+            let dirty = since == 0 || !j.notes.each(first, last, |_, w| w <= since);
+            (j.ahead_asked, dirty)
+        })
+    };
+    let fresh = || {
+        let j = journal();
+        let held = j.notes.hold(shards_of(first, last), false);
+        let dirty = since == 0 || held.any_after(first, last, since);
+        (next_asking(), dirty)
+    };
+    if let Some(known) = ahead(&journal()) {
+        return Some(known);
+    }
+    if guarded && published(start, end) {
+        #[cfg(feature = "diagnostics")]
+        {
+            tally(2, 1);
+            crate::faultbook::note(crate::faultbook::What::Known, first, last, 0);
+        }
+        return Some(fresh());
+    }
+    if !guarded && refused_as_view(start, end) {
+        return None;
+    }
+    let _range = Asking::hold(first, last);
+    if let Some(known) = ahead(&journal()) {
+        return Some(known);
+    }
+    let mut guards_asked = false;
+    let protected = guarded && light() && PROTECTED.any(first, last);
+    let viewed = guarded && !protected && known_views(first, last);
+    if viewed {
+        port6_count(P6_NOT_ASKED, 1);
+    }
+    let refused = protected || viewed;
+    let pages = match if refused { None } else { kernel_written(first, last) } {
+        Some(pages) => pages,
+        None => {
+            guards_asked = true;
+            if !guarded {
+                return None;
+            }
+            #[cfg(feature = "diagnostics")]
+            let guarding = std::time::Instant::now();
+            let mut written = guard(first * PAGE, last * PAGE).map(|pages| pages.into_iter().map(|p| (p, WHOLE)).collect::<Vec<_>>());
+            if written.is_none() && viewed {
+                (first..last).for_each(|block| VIEWS.clear(block));
+                if let Some(pages) = kernel_written(first, last) {
+                    guards_asked = false;
+                    written = Some(pages);
+                }
+            }
+            #[cfg(feature = "diagnostics")]
+            {
+                use crate::copystat::{C, add};
+                let us = guarding.elapsed().as_micros() as u64;
+                add(C::GuardUs, us);
+                if written.is_some() {
+                    add(C::Watches, 1);
+                    add(C::WatchUs, us);
+                    slow(us);
+                }
+            }
+            written?
+        }
+    };
+    if pages.is_empty() {
+        return Some(fresh());
+    }
+    let answer = if port_journal() {
+        let j = journal();
+        let mut held = j.notes.hold(shards_of(first, last) | shards_of_pages(pages.iter().map(|p| p.0)), true);
+        let now = next_asking();
+        for &(page, parts) in &pages {
+            held.note(page, parts, now);
+        }
+        port7_count(P7_SHARED_NOTES, 1);
+        let dirty = since == 0 || held.any_after(first, last, since);
+        (now, dirty)
+    } else {
+        let mut j = journal_mut();
+        let now = next_asking();
+        for &(page, parts) in &pages {
+            j.notes.note(page, parts, now);
+        }
+        let dirty = since == 0 || !j.notes.each(first, last, |_, w| w <= since);
+        (now, dirty)
+    };
+    if guards_asked && light() {
+        publish_iter(pages.iter().map(|p| p.0));
+    }
+    Some(answer)
+}
+
 /// Whether nothing of `[start, end)` was written that a copy with the notes
 /// `copied` (the asking after which each page from page `base` on was taken)
 /// and `ranged` (the asking after which a range that holds this one was
@@ -1484,6 +1620,14 @@ pub(crate) fn writes(start: usize, end: usize, guarded: bool) -> Option<(u64, Ve
 /// by their bits. `false` if something would have to be asked.
 pub(crate) fn nothing_new(start: usize, end: usize, base: usize, copied: &[u64], ranged: u64) -> bool {
     let (first, last) = (start / PAGE, end.div_ceil(PAGE));
+    // Check whether the copy ever took every page in `[first, last)` BEFORE
+    // touching `published` atomics or taking the journal lock.
+    let Some(taken) = first.checked_sub(base).and_then(|from| copied.get(from..last - base)) else {
+        return false;
+    };
+    if ranged == 0 && taken.iter().any(|&at| at == 0) {
+        return false;
+    }
     // The bits first, then the journal, as in `writes`.
     let known = published(start, end);
     #[cfg(feature = "diagnostics")]
@@ -1494,11 +1638,7 @@ pub(crate) fn nothing_new(start: usize, end: usize, base: usize, copied: &[u64],
     if !known && !j.ahead.holds(first, last) {
         return false;
     }
-    let Some(taken) = first.checked_sub(base).and_then(|from| copied.get(from..last - base)) else {
-        return false;
-    };
-    (ranged != 0 || taken.iter().all(|&at| at != 0))
-        && j.notes.each(first, last, |page, write| write <= taken[page - first].max(ranged))
+    j.notes.each(first, last, |page, write| write <= taken[page - first].max(ranged))
 }
 
 impl Tracked {

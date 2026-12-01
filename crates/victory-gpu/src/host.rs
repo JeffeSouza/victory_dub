@@ -348,12 +348,27 @@ pub(crate) fn emergency_pressure() -> bool {
     current_pressure_level() >= 2
 }
 
+/// How many threads may translate lists at once: all without pressure, one
+/// in an emergency, and between them `VICTORY_THIN_ELEVATED_THREADS` (unset:
+/// 4; was 2, which held translation to two threads for most of a session
+/// whose free commit sat just under the elevated line).
 pub(crate) fn recording_concurrency_cap() -> usize {
     match current_pressure_level() {
         0 => usize::MAX,
-        1 => 2,
+        1 => elevated_recording_cap(),
         _ => 1,
     }
+}
+
+fn elevated_recording_cap() -> usize {
+    static CAP: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *CAP.get_or_init(|| {
+        std::env::var("VICTORY_THIN_ELEVATED_THREADS")
+            .ok()
+            .and_then(|v| v.trim().parse().ok())
+            .unwrap_or(4usize)
+            .clamp(1, 32)
+    })
 }
 
 /// How long host copies of textures the title fills must have been idle to

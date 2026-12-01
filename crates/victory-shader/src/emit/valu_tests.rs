@@ -572,6 +572,78 @@ fn v_cvt_f32_f64_rounds_to_nearest_even() {
     });
 }
 
+/// A float inline constant in a 64-bit operand reads as the double, in the
+/// vector reader (`v_lshrrev_b64` by 0, `v_cmp_eq_u64`) and in the scalar
+/// one (`s_mov_b64`), as LLVM's AMDGPU disassembler decodes its 64-bit
+/// integer operand types. The vector reader took the float's bits
+/// zero-extended, the scalar one sign-extended. Every case runs; the
+/// mismatches are listed before the test fails.
+#[test]
+fn inline_float_constants_read_as_doubles_in_64_bit_operands() {
+    // Codes 240..=248: 0.5, -0.5, 1.0, -1.0, 2.0, -2.0, 4.0, -4.0, 1/(2 pi).
+    let doubles: [(u8, u64); 9] = [
+        (240, 0x3FE0_0000_0000_0000),
+        (241, 0xBFE0_0000_0000_0000),
+        (242, 0x3FF0_0000_0000_0000),
+        (243, 0xBFF0_0000_0000_0000),
+        (244, 0x4000_0000_0000_0000),
+        (245, 0xC000_0000_0000_0000),
+        (246, 0x4010_0000_0000_0000),
+        (247, 0xC010_0000_0000_0000),
+        (248, 0x3FC4_5F30_6DC9_C882),
+    ];
+    let mut wrong: Vec<String> = Vec::new();
+    for (code, bits) in doubles {
+        for dword in 0..2u8 {
+            // v_lshrrev_b64 v[5:6], 0, c (VOP3 0x300), then v0 = v5 or v6.
+            let mut vector = vop3(0x300, 5, 0x80, u16::from(code), 0x80).to_vec();
+            vector.push(vop1(0x001, 0, vgpr(5 + dword)));
+            // s_mov_b64 s[20:21], c (SOP1 4), then v0 = s20 or s21.
+            let scalar = [
+                0xBE80_0000 | 20 << 16 | 0x04 << 8 | u32::from(code),
+                vop1(0x001, 0, sgpr(20 + dword)),
+            ];
+            let want = (bits >> (32 * u32::from(dword))) as u32;
+            for (form, body) in [("v_lshrrev_b64", &vector[..]), ("s_mov_b64", &scalar[..])] {
+                let shader = build_valu_cs(body);
+                run_cases(&shader, &[[0; 4]], |backend, _, _, got| {
+                    if got != want {
+                        wrong.push(format!(
+                            "{backend}: {form} of constant {code}, dword {dword}: \
+                             {got:#010x}, want {want:#010x}"
+                        ));
+                    }
+                });
+            }
+        }
+    }
+    // v_cmp_eq_u64 s20, 1.0, v[1:2], then v0 = 1 where s20 is set: true for
+    // the double 1.0 alone.
+    let mut body = vop3(0x0e2, 20, 242, vgpr(1), 0x80).to_vec();
+    body.extend_from_slice(&vop3(0x101, 0, 0x80, 0x81, sgpr(20)));
+    let shader = build_valu_cs(&body);
+    let cases: [([u32; 4], u32); 3] = [
+        ([0, 0x3FF0_0000, 0, 0], 1),
+        ([0x3F80_0000, 0, 0, 0], 0),
+        ([0x3F80_0000, 0x3FF0_0000, 0, 0], 0),
+    ];
+    let inputs: Vec<[u32; 4]> = cases.iter().map(|c| c.0).collect();
+    run_cases(&shader, &inputs, |backend, i, inp, got| {
+        let (lo, hi, want) = (inp[0], inp[1], cases[i].1);
+        if got != want {
+            wrong.push(format!(
+                "{backend}: v_cmp_eq_u64 1.0, {hi:#010x}_{lo:08x}: {got}, want {want}"
+            ));
+        }
+    });
+    assert!(
+        wrong.is_empty(),
+        "{} wrong:\n{}",
+        wrong.len(),
+        wrong.join("\n")
+    );
+}
+
 /// The lane `v_permlane16_b32` (`cross` false) or `v_permlanex16_b32` reads
 /// for `lane`, with selector dwords `s1` (lanes 0-7 of a row) and `s2`.
 fn permlane_source(lane: u32, s1: u32, s2: u32, cross: bool) -> u32 {
@@ -615,6 +687,53 @@ fn v_permlane16_and_x16_read_the_lanes_their_selectors_pick() {
             });
         }
     }
+}
+
+/// v_cndmask_b32 by a mask the same in every lane: an SCC select
+/// (`s_cselect_b32 s6, -1, 0` after `s_cmp_eq_u32 s0, 0`), or the constant
+/// -1 or 0. Each lane takes src1 (v3) where the mask is set, src0 (v2)
+/// where it is not. The select needs no lane numbers, so the program asks
+/// for no console wave size and runs on WARP.
+#[test]
+fn v_cndmask_selects_by_uniform_and_constant_masks() {
+    let mut body = vec![0xBF06_8000, sop2(0x0A, 6, 0xC1, 0x80)];
+    body.extend(vop3(0x101, 0, vgpr(2), vgpr(3), sgpr(6))); // v_cndmask_b32 v0, v2, v3, s6
+    let shader = build_valu_cs(&body);
+    let cases = [[0, 7, 9, 0], [1, 7, 9, 0]];
+    run_cases(&shader, &cases, |backend, i, _, got| {
+        let want = [9, 7][i];
+        assert_eq!(got, want, "{backend}: s0 = {i}: {got}, want {want}");
+    });
+    for (mask, want) in [(0xC1, 9), (0x80, 7)] {
+        // v_cndmask_b32 v0, v2, v3, -1 (or 0)
+        let shader = build_valu_cs(&vop3(0x101, 0, vgpr(2), vgpr(3), mask));
+        run_cases(&shader, &[[0, 7, 9, 0]], |backend, _, _, got| {
+            assert_eq!(got, want, "{backend}: mask {mask:#x}: {got}, want {want}");
+        });
+    }
+}
+
+/// An SCC select after a scalar operation on a lane mask (`s_and_b32 s6,
+/// vcc_lo, exec_lo`, whose SCC the lowering has no value for) still
+/// selects through the mask as a number in a program with console lanes
+/// (`v_mbcnt_lo_u32_b32`), as before: 32 threads, the lanes below s0 in
+/// VCC, so the select is -1 where s0 > 0 and 0 where s0 is 0. WARP runs no
+/// 32-lane waves, so the values come from the card.
+#[test]
+fn v_cndmask_by_a_select_on_a_lane_mask_operation_still_translates() {
+    let mut body = vec![
+        0x7D88_0000,               // v_cmp_gt_u32 vcc_lo, s0, v0
+        sop2(0x0E, 6, 0x6A, 0x7E), // s_and_b32 s6, vcc_lo, exec_lo
+        sop2(0x0A, 7, 0xC1, 0x80), // s_cselect_b32 s7, -1, 0
+    ];
+    body.extend(vop3(0x365, 5, 0xC1, 0x80, 0x80)); // v_mbcnt_lo_u32_b32 v5, -1, 0
+    body.extend(vop3(0x101, 0, vgpr(2), vgpr(3), sgpr(7))); // v_cndmask_b32 v0, v2, v3, s7
+    let shader = build_cs(&body, 32, 0);
+    let cases = [[4, 7, 9, 0], [0, 7, 9, 0]];
+    run_cases(&shader, &cases, |backend, i, _, got| {
+        let want = [9, 7][i];
+        assert_eq!(got, want, "{backend}: case {i}: {got}, want {want}");
+    });
 }
 
 #[test]
@@ -1767,7 +1886,220 @@ fn cvt_16bit_int_from_f16_saturates_and_honors_modifiers() {
     );
 }
 
+/// `v_mad_u64_u32` gives `{carry, D} = a * b + c` (65 bits): the two dwords
+/// of the result and the carry out, with the addend in a register pair of
+/// its own and sharing a register with the second factor. The sums carry
+/// and do not, some with the result's high dword equal to the addend's
+/// (then no carry: a carry leaves the result's high dword below the
+/// addend's, as a * b < 2^64 - 2^32). Every case runs;
+/// the mismatches are counted by device, form and output before the test
+/// fails.
+#[test]
+fn v_mad_u64_u32_matches_its_definition() {
+    let factors: [u32; 6] = [0, 1, 2, 0xFFFF, 0x8000_0000, 0xFFFF_FFFF];
+    let addends: [u64; 9] = [
+        0,
+        1,
+        0xFFFF_FFFF,
+        0x1_0000_0000,
+        0x1_FFFF_FFFF,
+        0x7FFF_FFFF_FFFF_FFFF,
+        0xFFFF_FFFE_0000_0002,
+        0xFFFF_FFFF_0000_0000,
+        0xFFFF_FFFF_FFFF_FFFF,
+    ];
+    let mut inputs: Vec<[u32; 4]> = Vec::new();
+    for &a in &factors {
+        for &b in &factors {
+            for &c in &addends {
+                inputs.push([a, b, c as u32, (c >> 32) as u32]);
+            }
+        }
+    }
+    let mut counts: std::collections::BTreeMap<(String, &str, &str), usize> = Default::default();
+    let mut first: Vec<String> = Vec::new();
+    // v_mad_u64_u32 v[5:6], s20, v1, v2, v[3:4] and, sharing v2,
+    // v_mad_u64_u32 v[5:6], s20, v1, v2, v[2:3] (VOP3B: s20 in bits 14:8);
+    // then v0 = the carry (v_cndmask_b32_e64 v0, 0, 1, s20), v5 or v6.
+    for (third, form) in [(3u8, "v[3:4]"), (2, "v[2:3]")] {
+        for output in ["carry", "low", "high"] {
+            let mut body = vec![
+                0x35 << 26 | 0x176 << 16 | 20 << 8 | 5,
+                vgpr(1) as u32 | (vgpr(2) as u32) << 9 | (vgpr(third) as u32) << 18,
+            ];
+            match output {
+                "carry" => body.extend_from_slice(&vop3(0x101, 0, 0x80, 0x81, sgpr(20))),
+                "low" => body.push(vop1(0x001, 0, vgpr(5))),
+                _ => body.push(vop1(0x001, 0, vgpr(6))),
+            }
+            let shader = build_valu_cs(&body);
+            let at = usize::from(third) - 1;
+            run_cases(&shader, &inputs, |backend, _, inp, got| {
+                let (a, b) = (inp[0], inp[1]);
+                let c = u64::from(inp[at]) | u64::from(inp[at + 1]) << 32;
+                let sum = u128::from(a) * u128::from(b) + u128::from(c);
+                let want = match output {
+                    "carry" => (sum >> 64) as u32,
+                    "low" => sum as u32,
+                    _ => (sum >> 32) as u32,
+                };
+                if got != want {
+                    *counts
+                        .entry((backend.to_owned(), form, output))
+                        .or_default() += 1;
+                    if first.len() < 12 {
+                        first.push(format!(
+                            "{backend} {form} {output}: v_mad_u64_u32({a:#010x}, {b:#010x}, \
+                             {c:#018x}) = {got:#010x}, want {want:#010x}"
+                        ));
+                    }
+                }
+            });
+        }
+    }
+    for ((backend, form, output), n) in &counts {
+        eprintln!(
+            "v_mad_u64_u32 {backend} {form} {output}: {n} of {} wrong",
+            inputs.len()
+        );
+    }
+    assert!(
+        counts.is_empty(),
+        "v_mad_u64_u32 mismatches: {counts:?}\n{}",
+        first.join("\n")
+    );
+}
+
 const S_BARRIER: u32 = 0xBF8A_0000;
+
+/// DS instruction `op` with both offset bytes (`offset0` | `offset1` << 8).
+const fn ds_at(op: u32, vdst: u8, addr: u8, data: u8, offset: u16) -> [u32; 2] {
+    [
+        0xD800_0000 | op << 18 | offset as u32,
+        (vdst as u32) << 24 | (data as u32) << 8 | addr as u32,
+    ]
+}
+
+/// LDS accesses past the program's allocation (512 bytes here) read 0 and
+/// drop writes, as the console's do, for dwords, bytes, `read2` and a
+/// returning atomic, with and without EXEC: a lane past the end gets 0, one
+/// EXEC leaves out keeps its register. A dropped write lands nowhere in
+/// bounds, and an address that wraps at 32 bits back inside is inside.
+/// Each probe writes `a` to dword 0 first (all 64 threads use that one
+/// address); `base` (an operand of `v_mov_b32`) is its address, 0.
+fn lds_past_the_allocation(base: u16, from: &str) {
+    let (a, b) = (0x1234_5678u32, 0x0BAD_F00Du32);
+    let write_a = ds_at(0x0D, 0, 11, 1, 0); // ds_write_b32 [v11], v1
+    let probes: [(&str, Vec<u32>, u32); 10] = [
+        // ds_write_b32 [v11 + 512], v2; ds_read_b32 v5, [v11 + 512]
+        (
+            "a read past the end",
+            [ds_at(0x0D, 0, 11, 2, 512), ds_at(0x36, 5, 11, 0, 512)].concat(),
+            0,
+        ),
+        // ds_write_b32 [v11 + 512], v2; ds_read_b32 v5, [v11]
+        (
+            "a write past the end lands nowhere",
+            [ds_at(0x0D, 0, 11, 2, 512), ds_at(0x36, 5, 11, 0, 0)].concat(),
+            a,
+        ),
+        // ds_write_b8 [v11 + 513], v2; ds_read_b32 v5, [v11]
+        (
+            "a byte write past the end",
+            [ds_at(0x1E, 0, 11, 2, 513), ds_at(0x36, 5, 11, 0, 0)].concat(),
+            a,
+        ),
+        // ds_read_b32 v5, [v11 + 65532]
+        (
+            "a read far past the end",
+            ds_at(0x36, 5, 11, 0, 0xFFFC).to_vec(),
+            0,
+        ),
+        // ds_read_i8 v5, [v11 + 600]
+        (
+            "a byte read past the end",
+            ds_at(0x39, 5, 11, 0, 600).to_vec(),
+            0,
+        ),
+        // v_mov_b32 v5, v2; ds_add_rtn_u32 v5, [v11 + 512], v2: the old
+        // register is b, so a lane past the end that kept it would show.
+        (
+            "a returning atomic past the end",
+            [&[vop1(0x001, 5, vgpr(2))][..], &ds_at(0x20, 5, 11, 2, 512)].concat(),
+            0,
+        ),
+        // The same under EXEC from v_cmp_gt_u32 vcc, v1, v2 (a > b: every
+        // lane) and s_and_saveexec_b32 s20, vcc; then s_mov_b32 exec_lo, s20.
+        (
+            "a returning atomic past the end under EXEC",
+            [
+                &[vop1(0x001, 5, vgpr(2)), 0x7D88_0501, 0xBE94_3C6A][..],
+                &ds_at(0x20, 5, 11, 2, 512),
+                &[0xBEFE_0314],
+            ]
+            .concat(),
+            0,
+        ),
+        // With v_cmp_gt_u32 vcc, v2, v1 (b > a: no lane), the lanes EXEC
+        // leaves out keep their register.
+        (
+            "lanes EXEC leaves out keep their register",
+            [
+                &[vop1(0x001, 5, vgpr(2)), 0x7D88_0302, 0xBE94_3C6A][..],
+                &ds_at(0x20, 5, 11, 2, 512),
+                &[0xBEFE_0314],
+            ]
+            .concat(),
+            b,
+        ),
+        // ds_read2_b32 v[5:6], [v11], [v11 + 800]; v5 = v6
+        (
+            "read2's second dword past the end",
+            [
+                &ds_at(0x37, 5, 11, 0, 200 << 8)[..],
+                &[vop1(0x001, 5, vgpr(6))],
+            ]
+            .concat(),
+            0,
+        ),
+        // v_add_nc_u32 v12, -16, v11; ds_read_b32 v5, [v12 + 16]
+        (
+            "an address that wraps back inside",
+            [&[vop2(0x25, 12, 208, 11)][..], &ds_at(0x36, 5, 12, 0, 16)].concat(),
+            a,
+        ),
+    ];
+    for (what, probe, want) in probes {
+        let mut body = vec![vop1(0x001, 11, base)]; // v_mov_b32 v11, base
+        body.extend(write_a);
+        body.extend(probe);
+        body.push(vop1(0x001, 0, vgpr(5))); // v_mov_b32 v0, v5
+        // 64 threads, all at the same address with the same data: WARP
+        // refuses a one-thread program with LDS (see below), and every
+        // thread stores the same result.
+        let shader = build_cs(&body, 64, 512);
+        run_cases(&shader, &[[a, b, 0, 0]], |backend, _, _, got| {
+            assert_eq!(
+                got, want,
+                "{backend}, {from}: {what}: {got:#010x}, want {want:#010x}"
+            );
+        });
+    }
+}
+
+/// [`lds_past_the_allocation`] with the address known at translation: an
+/// index past the group-shared array failed DXIL validation.
+#[test]
+fn lds_past_the_allocation_at_a_constant_address() {
+    lds_past_the_allocation(128, "a constant base");
+}
+
+/// [`lds_past_the_allocation`] with the address computed (`v3`, an input
+/// that is 0).
+#[test]
+fn lds_past_the_allocation_at_a_computed_address() {
+    lds_past_the_allocation(vgpr(3), "a computed base");
+}
 
 /// VOP2 `op vdst, src0, vsrc1`.
 const fn vop2(op: u8, vdst: u8, src0: u16, vsrc1: u8) -> u32 {

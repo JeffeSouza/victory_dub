@@ -144,6 +144,17 @@ fn build() -> [u8; BUILD_LEN] {
         if victory_shader::emit::constants_raw() {
             bytes.extend_from_slice(b"VICTORY_PORT_CBV=1");
         }
+        // `VICTORY_MEMORY_PEEL` (1 or 2): loads by address take one uniform
+        // view per distinct copy in the wave. Only when on, so the
+        // translations cached without it keep their key.
+        match victory_shader::emit::memory_peel() {
+            0 => {}
+            level => bytes.extend_from_slice(format!("VICTORY_MEMORY_PEEL={level}").as_bytes()),
+        }
+        // `VICTORY_MEMORY_UINT4=1`: peeled 16-byte loads read a structured view.
+        if victory_shader::emit::memory_uint4() {
+            bytes.extend_from_slice(b"VICTORY_MEMORY_UINT4=1");
+        }
         bytes
     });
     let mut hash = blake3::Hasher::new();

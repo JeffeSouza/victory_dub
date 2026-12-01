@@ -451,6 +451,23 @@ const EARLY_FILE: &str = "early-pipelines.txt";
 /// Title pipelines listed for an early start, at most.
 const EARLY_MAX: usize = 100_000;
 
+/// Whether an existing on-disk `host-pipelines.bin` was accepted by the host driver.
+pub(crate) fn loaded_existing() -> bool {
+    let _ = library();
+    BLOB.load(Ordering::Relaxed) > 0
+}
+
+/// Whether the host pipeline library is available (`VICTORY_LIBRARY != 0` and D3D12 opened one).
+pub(crate) fn available() -> bool {
+    library().is_some()
+}
+
+/// The library's bytes on disk (from the last save or initial load).
+pub(crate) fn size_bytes() -> u64 {
+    let saved = SAVED.load(Ordering::Relaxed);
+    if saved > 0 { saved } else { BLOB.load(Ordering::Relaxed) }
+}
+
 /// The host's pipeline library, made on first use.
 ///
 /// `VICTORY_LIBRARY=0`: none, said once. Every pipeline is then made

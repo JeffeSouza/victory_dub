@@ -105,15 +105,15 @@ where
         return Err("Preparacao cancelada pelo usuario.".into());
     }
 
-    // Step 2: warm pipelines
+    // Step 2: warm pipelines into host-pipelines.bin (PR #83)
     emit(TaskProgress {
         active: true,
         phase: "Compilando pipelines".into(),
         step: 2,
         total_steps: 2,
         percent: 55.0,
-        detail: format!("Aquecendo pipelines com {jobs} threads..."),
-        log_line: format!("Step 2/2: victory warm --jobs {jobs}"),
+        detail: format!("Aquecendo pipelines (library) com {jobs} threads..."),
+        log_line: format!("Step 2/2: victory warm --library --jobs {jobs}"),
         done: false,
         error: None,
     });
@@ -122,7 +122,12 @@ where
         &exe,
         root,
         &tier,
-        &["warm".to_string(), "--jobs".to_string(), jobs.to_string()],
+        &[
+            "warm".to_string(),
+            "--library".to_string(),
+            "--jobs".to_string(),
+            jobs.to_string(),
+        ],
         cancel.clone(),
         |line| {
             let pct = estimate_shader_percent(&line, 2);

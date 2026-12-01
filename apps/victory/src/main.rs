@@ -142,6 +142,11 @@ enum Command {
         /// Only the pipelines earlier runs drew with.
         #[arg(long)]
         used: bool,
+        /// Also persist every compiled pipeline into `host-pipelines.bin` so
+        /// runs can load them from the pipeline library even if the driver's
+        /// own cache evicts older entries.
+        #[arg(long)]
+        library: bool,
         /// (What the processes it starts are given.)
         #[arg(long, hide = true)]
         these: Option<String>,
@@ -194,7 +199,8 @@ fn parse_jobs(value: &str) -> Result<usize, &'static str> {
 }
 
 fn main() -> Result<()> {
-    victory_core::logging::init("info");
+    let default_log = if std::env::args().nth(1).as_deref() == Some("warm") { "warn" } else { "info" };
+    victory_core::logging::init(default_log);
     // The audio recorder `run` starts for `VICTORY_AUDIO_CAPTURE`.
     #[cfg(all(windows, feature = "diagnostics"))]
     if victory_hle::modules::audio::capture::child() {
@@ -242,7 +248,7 @@ fn main() -> Result<()> {
         }
         Command::Shaders { paths, jobs, list } => translate::precompile(paths, jobs, list),
         #[cfg(windows)]
-        Command::Warm { jobs, limit, again, used, these } => warm::run(jobs, limit, again, used, these),
+        Command::Warm { jobs, limit, again, used, library, these } => warm::run(jobs, limit, again, used, library, these),
         Command::Run {
             exe,
             unimplemented,

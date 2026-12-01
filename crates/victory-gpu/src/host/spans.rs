@@ -16,6 +16,14 @@ use super::Host;
 /// Submissions stamped before the first stamps are read and used again.
 const SPANS: usize = 512;
 
+/// Lightweight metadata stored per stamped submission so we can report the
+/// heaviest GPU submissions per window without adding per-frame cost.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub(super) struct SpanMeta {
+    pub(super) lists: u16,
+    pub(super) label: String,
+}
+
 /// The stamps of one queue's submissions.
 pub(super) struct Spans {
     _allocator: ID3D12CommandAllocator,
@@ -24,6 +32,7 @@ pub(super) struct Spans {
     /// The mapped results, two a submission.
     data: usize,
     lists: Vec<ID3D12CommandList>,
+    meta: Vec<SpanMeta>,
     ticks_per_ms: f64,
     next: usize,
     sums: Sums,
@@ -33,7 +42,7 @@ pub(super) struct Spans {
 unsafe impl Send for Spans {}
 
 /// What the stamps read so far add up to.
-#[derive(Debug, Default, Clone, Copy, PartialEq)]
+#[derive(Debug, Default, Clone, PartialEq)]
 struct Sums {
     /// Submissions, ticks the card worked on them, ticks between them.
     count: u64,
@@ -42,13 +51,15 @@ struct Sums {
     /// Ticks of the longest one, and the last one's end.
     longest: u64,
     last: u64,
+    /// Top 5 heaviest submissions (ticks, meta) in this reporting window.
+    top: [(u64, SpanMeta); 5],
 }
 
 impl Sums {
     /// A submission that ran from `start` to `end` (card ticks), after those
     /// before it. The start's stamp may be of before the last one's end: the
     /// part before that end is the last one's.
-    fn add(&mut self, start: u64, end: u64) {
+    fn add(&mut self, start: u64, end: u64, meta: SpanMeta) {
         if start == 0 || end < start {
             return;
         }
@@ -61,7 +72,19 @@ impl Sums {
         self.busy += took;
         self.longest = self.longest.max(took);
         self.last = end.max(self.last);
+        if took > self.top[4].0 {
+            let mut item = (took, meta);
+            for slot in &mut self.top {
+                if item.0 > slot.0 {
+                    std::mem::swap(slot, &mut item);
+                }
+            }
+        }
     }
+}
+
+pub(super) fn is_on() -> bool {
+    on()
 }
 
 fn on() -> bool {
@@ -74,7 +97,7 @@ static SPANS_MADE: Mutex<Option<Option<Spans>>> = Mutex::new(None);
 impl Host {
     /// The lists that go in front of and behind a submission about to be
     /// sent to the drawing queue, if stamps are asked for.
-    pub(super) fn span_lists(&self) -> Option<[ID3D12CommandList; 2]> {
+    pub(super) fn span_lists(&self, meta: SpanMeta) -> Option<[ID3D12CommandList; 2]> {
         if !on() {
             return None;
         }
@@ -98,7 +121,8 @@ impl Host {
             at.add(1).write_volatile(0);
             read
         };
-        spans.sums.add(start, end);
+        let prev_meta = std::mem::replace(&mut spans.meta[i], meta);
+        spans.sums.add(start, end, prev_meta);
         Some([spans.lists[2 * i].clone(), spans.lists[2 * i + 1].clone()])
     }
 
@@ -137,6 +161,7 @@ impl Host {
                 _back: back,
                 data: data as usize,
                 lists,
+                meta: vec![SpanMeta::default(); SPANS],
                 ticks_per_ms: self.queue.GetTimestampFrequency()? as f64 / 1000.0,
                 next: 0,
                 sums: Sums::default(),
@@ -210,25 +235,48 @@ pub(super) fn line(frames: f64) {
         ms(s.between),
         s.longest as f64 / spans.ticks_per_ms
     );
+    if s.top[0].0 > 0 {
+        let mut summary = String::new();
+        for (idx, (ticks, meta)) in s.top.iter().enumerate() {
+            if *ticks == 0 {
+                break;
+            }
+            if idx > 0 {
+                summary.push_str(" | ");
+            }
+            use std::fmt::Write;
+            let _ = write!(
+                summary,
+                "{:.1}ms(lists={} {})",
+                *ticks as f64 / spans.ticks_per_ms,
+                meta.lists,
+                if meta.label.is_empty() { "-" } else { meta.label.as_str() }
+            );
+        }
+        tracing::info!("heaviest GPU submissions: {summary}");
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::Sums;
+    use super::{SpanMeta, Sums};
 
     #[test]
     fn submissions_add_up_without_counting_anything_twice() {
         let mut s = Sums::default();
-        s.add(100, 150);
-        s.add(140, 200); // began before the last one ended
-        s.add(260, 270);
+        s.add(100, 150, SpanMeta { lists: 2, label: "a".into() });
+        s.add(140, 200, SpanMeta { lists: 3, label: "b".into() }); // began before the last one ended
+        s.add(260, 270, SpanMeta { lists: 1, label: "c".into() });
         assert_eq!((s.count, s.busy, s.between, s.longest, s.last), (3, 110, 60, 50, 270));
+        assert_eq!(s.top[0].0, 50);
+        assert_eq!(s.top[1].0, 50);
+        assert_eq!(s.top[2].0, 10);
         // Never written, or nonsense: nothing.
-        s.add(0, 0);
-        s.add(300, 290);
+        s.add(0, 0, SpanMeta::default());
+        s.add(300, 290, SpanMeta::default());
         assert_eq!(s.count, 3);
         // Whole inside the last one.
-        s.add(265, 268);
+        s.add(265, 268, SpanMeta::default());
         assert_eq!((s.count, s.busy, s.between), (4, 110, 60));
     }
 }

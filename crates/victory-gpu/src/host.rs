@@ -830,6 +830,48 @@ fn schedule_sweep_async() {
     }
 }
 
+/// Reserves up to `AvailableForReservation` on the local VRAM segment
+/// (`VICTORY_VRAM_RESERVE`, on unless `0`) via `IDXGIAdapter3::SetVideoMemoryReservation`.
+/// Tells Windows WDDM VidMM our minimum working set so background apps cannot
+/// trim our budget below it and idle background allocations demote first.
+fn reserve_local_vram(adapter: &IDXGIAdapter3) {
+    if !crate::residency::vram_reserve_on() {
+        return;
+    }
+    let mut info = DXGI_QUERY_VIDEO_MEMORY_INFO::default();
+    // SAFETY: plain query on a live DXGI adapter.
+    if unsafe { adapter.QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &mut info) }.is_err() {
+        return;
+    }
+    let Some(want) = crate::residency::vram_reservation_target(info.AvailableForReservation, info.CurrentReservation) else {
+        return;
+    };
+    static RESERVED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    // SAFETY: `want <= info.AvailableForReservation` on a live DXGI adapter.
+    match unsafe { adapter.SetVideoMemoryReservation(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, want) } {
+        Ok(()) => {
+            let prev = RESERVED.swap(want, Ordering::Relaxed);
+            if prev == 0 || prev.abs_diff(want) >= (256 << 20) {
+                tracing::info!(
+                    reserved_mb = want >> 20,
+                    budget_mb = info.Budget >> 20,
+                    "reserved local video memory (VICTORY_VRAM_RESERVE)"
+                );
+            }
+        }
+        Err(e) => {
+            static WARNED: OnceLock<()> = OnceLock::new();
+            WARNED.get_or_init(|| {
+                tracing::warn!(
+                    error = %e,
+                    want_mb = want >> 20,
+                    "could not reserve local video memory (VICTORY_VRAM_RESERVE)"
+                );
+            });
+        }
+    }
+}
+
 /// Once a second, before a submission starts (or asynchronously on
 /// `victory-sweep`): lets go of what nothing names any more (copies of windows
 /// of title memory, staging buffers, host copies of textures the title fills).
@@ -853,6 +895,9 @@ fn sweep() {
     }
     #[cfg(feature = "diagnostics")]
     crate::book::check();
+    if let Some(adapter) = host().and_then(|h| h.adapter.as_ref()) {
+        reserve_local_vram(adapter);
+    }
     let mem = host().and_then(|h| h.video_memory());
     let shared_pressure = mem.is_some_and(|[_, _, s_budget, s_used]| {
         s_budget > 0 && u128::from(s_used) * 100 >= u128::from(s_budget) * 70
@@ -1559,6 +1604,9 @@ fn create() -> windows::core::Result<Host> {
         let adapter = CreateDXGIFactory2::<IDXGIFactory4>(DXGI_CREATE_FACTORY_FLAGS(0))
             .and_then(|factory| factory.EnumAdapterByLuid::<IDXGIAdapter3>(device.GetAdapterLuid()))
             .ok();
+        if let Some(adapter) = adapter.as_ref() {
+            reserve_local_vram(adapter);
+        }
         if let Some(desc) = adapter.as_ref().and_then(|a| a.GetDesc1().ok()) {
             let name = String::from_utf16_lossy(&desc.Description);
             let adapter_name = name.trim_end_matches('\0');
@@ -7215,10 +7263,34 @@ impl Host {
         let sending = crate::timeline::ticks();
         if late {
             *submitted += 1;
-            if let Some([front, behind]) = self.span_lists() {
-                lists.insert(0, Some(front));
-                lists.push(Some(behind));
-                firsts.iter_mut().for_each(|first| *first += 1);
+            if spans::is_on() {
+                let mut label = String::new();
+                let mut added = 0usize;
+                for run in runs {
+                    if added >= 3 {
+                        break;
+                    }
+                    let pipes = run.pipelines.lock().unwrap_or_else(|e| e.into_inner());
+                    for p in pipes.iter() {
+                        if added >= 3 {
+                            break;
+                        }
+                        if added > 0 {
+                            label.push(',');
+                        }
+                        label.push_str(p);
+                        added += 1;
+                    }
+                }
+                let meta = spans::SpanMeta {
+                    lists: lists.len().min(u16::MAX as usize) as u16,
+                    label,
+                };
+                if let Some([front, behind]) = self.span_lists(meta) {
+                    lists.insert(0, Some(front));
+                    lists.push(Some(behind));
+                    firsts.iter_mut().for_each(|first| *first += 1);
+                }
             }
             let cuts: Vec<usize> = parts.iter().filter_map(|&n| firsts.get(n).copied()).collect();
             // SAFETY: closed lists; the fence is ours.
@@ -8356,8 +8428,8 @@ impl HostList {
         let mut aliasing = Vec::new();
         let mut to_copy = Vec::new();
         let mut barriers = Vec::new();
-        let mut copying: Option<std::collections::HashMap<usize, u32>> =
-            (!syncs.is_empty() || !uploads.is_empty()).then(std::collections::HashMap::new);
+        let mut copying: Option<ByCopy<u32>> =
+            (!syncs.is_empty() || !uploads.is_empty()).then(ByCopy::default);
         for (depth, twin, colour) in &syncs {
             let (from, to) = if *colour {
                 (depth, &twin.colour)
@@ -8391,7 +8463,8 @@ impl HostList {
             let key = std::sync::Arc::as_ptr(copy) as usize;
             // A texture cut from a block may lie where another did: what the card
             // holds of that one is done with before the first upload into this one.
-            if crate::pool::on() && *first_upload {
+            // Committed/reserved textures own dedicated memory and never alias.
+            if *first_upload && copy.pooled {
                 aliasing.push(D3D12_RESOURCE_BARRIER {
                     Type: D3D12_RESOURCE_BARRIER_TYPE_ALIASING,
                     Flags: D3D12_RESOURCE_BARRIER_FLAG_NONE,
@@ -12060,7 +12133,7 @@ impl Host {
     /// Both of the system's memory groups for this process, in bytes: for
     /// the card's own memory and then for the PC's memory shared with the
     /// card, the budget, the use, what could still be reserved and what
-    /// is reserved (the layer reserves none).
+    /// is reserved.
     pub(crate) fn video_memory_groups(&self) -> Option<[[u64; 4]; 2]> {
         let [own, shared] = self.query_video_memory_groups();
         let (own, shared) = (own?, shared?);
@@ -12076,7 +12149,7 @@ impl Host {
             return;
         };
         tracing::info!(
-            "video memory as the system counts it, {}: the card's own: budget {} MB, in use {} MB, {} MB could still be reserved, {} MB reserved; the PC's shared with the card: budget {} MB, in use {} MB, {} MB could still be reserved, {} MB reserved (the layer reserves none)",
+            "video memory as the system counts it, {}: the card's own: budget {} MB, in use {} MB, {} MB could still be reserved, {} MB reserved; the PC's shared with the card: budget {} MB, in use {} MB, {} MB could still be reserved, {} MB reserved",
             when,
             own[0] >> 20,
             own[1] >> 20,

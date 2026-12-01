@@ -2948,6 +2948,7 @@ impl HostHeap {
                 self.quick_is(f.index, 0);
                 self.made.set(f.index, f.key);
                 self.keep(f.index, kept);
+                self.quick_is(f.index, f.key);
                 #[cfg(feature = "diagnostics")]
                 if f.late.is_some() && was != 0 {
                     same_bytes(was, f.key);
@@ -3089,6 +3090,9 @@ impl HostHeap {
     /// `texture`, whether it now holds a view of a texture the title may
     /// fill; `seen` as for [`HostHeap::note_buffer`].
     fn queue_texture(&self, index: u32, texture: bool, seen: bool, frame: u64) {
+        if !texture && !self.queued.may(index) {
+            return;
+        }
         let stamp = if tabled_out() { self.tabled_stamp(index) } else { 0 };
         let now = (frame as u32).wrapping_add(1) & !TABLED_READ;
         // A table's slot lately: the draw that reads it uploads its
@@ -3179,7 +3183,9 @@ impl HostHeap {
         if tex_stat_idx != usize::MAX {
             note_buffer_stat_bump(tex_stat_idx);
         }
-        self.queue_texture(index, texture, seen, crate::frame::current());
+        if texture || self.queued.may(index) {
+            self.queue_texture(index, texture, seen, crate::frame::current());
+        }
         // The memory a placed texture view describes. Not for a slot
         // tables read (thousands of writes a frame, each read by its
         // draw): no pass looks at it, and the same texture's view in a
@@ -4217,6 +4223,9 @@ impl HostHeap {
             && let Some(view) = view_at(i, generation)
         {
             return Some(view);
+        }
+        if tag != VIEW_TAG && !for_draw && self.made.get(index) == Some(0) {
+            return None;
         }
         let held = self.made.lock(index);
         let shown = self.made.get(index).unwrap_or(0);

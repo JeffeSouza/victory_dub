@@ -1222,6 +1222,10 @@ pub(crate) struct HostTexture {
     /// The texture's flags (asked once: the runtime takes 100 ns to say, and
     /// every texture of every draw is asked about).
     flags: u32,
+    /// Whether this texture was placed inside a pooled heap block (only pooled
+    /// textures can alias a previously freed resource and require an aliasing
+    /// barrier before their first upload).
+    pub(crate) pooled: bool,
 }
 
 /// What a host copy was filled with last: the first level of it and the
@@ -2684,6 +2688,7 @@ impl HostTexture {
         let bytes = host_bytes(&texture);
         // SAFETY: a live texture.
         let flags = unsafe { texture.GetDesc() }.Flags.0 as u32;
+        let pooled = crate::pool::is_pooled(&texture);
         HOST_TEXTURES[0].fetch_add(1, Relaxed);
         HOST_TEXTURES[1].fetch_add(bytes, Relaxed);
         HostTexture {
@@ -2700,6 +2705,7 @@ impl HostTexture {
             prefill: Default::default(),
             prefilled: Default::default(),
             flags,
+            pooled,
         }
     }
 
@@ -2727,6 +2733,7 @@ impl HostTexture {
             prefill: Default::default(),
             prefilled: Default::default(),
             flags,
+            pooled: false,
         }
     }
 }

@@ -782,6 +782,20 @@ pub(crate) fn begun_before(texture: &ID3D12Resource) -> Option<u64> {
     unseen.get(&raw).copied().filter(|&begun| begun > finished)
 }
 
+const POOLED_KEY: GUID = GUID::from_u128(0x6f0e2f0c_5a59_4b1e_9a3f_7f4d2c9be714);
+
+/// Whether `texture` was placed inside a pool block (and therefore may alias
+/// memory previously occupied by an evicted pooled texture). Committed and
+/// reserved textures return `false` and never need an aliasing barrier.
+pub(crate) fn is_pooled(texture: &ID3D12Resource) -> bool {
+    let mut marker = 0u8;
+    let mut size = size_of::<u8>() as u32;
+    // SAFETY: POD 1-byte query (no COM interface refcount); live texture.
+    unsafe { texture.GetPrivateData(&POOLED_KEY, &mut size, Some((&raw mut marker).cast())) }.is_ok()
+        && size == 1
+        && marker == 1
+}
+
 /// Makes `texture` give `piece` back when the last reference to it goes.
 fn give_back_with(texture: &ID3D12Resource, piece: Piece) {
     const KEY: GUID = GUID::from_u128(0x6f0e2f0c_5a59_4b1e_9a3f_7f4d2c9be713);
@@ -789,6 +803,8 @@ fn give_back_with(texture: &ID3D12Resource, piece: Piece) {
     // SAFETY: a COM object of ours with one reference, which this takes and
     // drops at the end; the texture takes its own.
     unsafe {
+        let marker = 1u8;
+        let _ = texture.SetPrivateData(&POOLED_KEY, size_of::<u8>() as u32, Some((&raw const marker).cast()));
         let object = IUnknown::from_raw(made.cast());
         if texture.SetPrivateDataInterface(&KEY, &object).is_err() {
             // Never given back: the piece stays taken, nothing is reused

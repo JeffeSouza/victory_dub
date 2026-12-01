@@ -2444,6 +2444,7 @@ const BG_MODE_SCOPED: u64 = 1;
 const BG_MODE_ENHANCED_GLOBAL: u64 = 2;
 const BG_MODE_FALLBACK: u64 = 3;
 const BG_FLAG_BUF_WRITE: u64 = 1;
+const BG_FLAG_ENHANCED_BUF: u64 = 2;
 
 #[cfg(windows)]
 pub(super) fn pack_barrier_groups(count: u32, groups: *const u8) -> PackedBarrierGroups {
@@ -2621,6 +2622,7 @@ fn pack_barrier_groups_with(
     // SAFETY: title passed `count` D3D12_BARRIER_GROUP descriptors synchronously.
     let slice = unsafe { std::slice::from_raw_parts(groups.cast::<RawBarrierGroup>(), count as usize) };
     let mut has_buf_write = false;
+    let mut has_tex_uav = false;
     let mut has_global = false;
     let mut g_sb = 0u32;
     let mut g_sa = 0u32;
@@ -2628,6 +2630,12 @@ fn pack_barrier_groups_with(
     let mut g_aa = 0u32;
     let mut g_ab_common = false;
     let mut g_aa_common = false;
+    let mut b_sb = 0u32;
+    let mut b_sa = 0u32;
+    let mut b_ab = 0u32;
+    let mut b_aa = 0u32;
+    let mut b_ab_common = false;
+    let mut b_aa_common = false;
     let mut res_count = 0usize;
 
     let mut push_res = |ptr: This, is_tex: bool| -> bool {
@@ -2731,6 +2739,7 @@ fn pack_barrier_groups_with(
                         out.words[0] = BG_MODE_FALLBACK;
                         return out;
                     }
+                    has_tex_uav = true;
                 }
             }
             2 => {
@@ -2769,6 +2778,18 @@ fn pack_barrier_groups_with(
                         continue;
                     }
                     has_buf_write = true;
+                    b_sb |= b.sync_before;
+                    b_sa |= b.sync_after;
+                    if b.access_before == ACCESS_COMMON {
+                        b_ab_common = true;
+                    } else {
+                        b_ab |= b.access_before;
+                    }
+                    if b.access_after == ACCESS_COMMON {
+                        b_aa_common = true;
+                    } else {
+                        b_aa |= b.access_after;
+                    }
                     if b.resource.is_null() || !push_res(b.resource, false) {
                         out.words[0] = BG_MODE_FALLBACK;
                         return out;
@@ -2807,7 +2828,17 @@ fn pack_barrier_groups_with(
         return out;
     }
     if res_count > 0 {
-        out.words[0] = BG_MODE_SCOPED | (flags << 8) | ((res_count as u64) << 16);
+        let mut scoped_flags = flags;
+        if !has_tex_uav {
+            let ab = if b_ab_common { 0 } else { b_ab };
+            let aa = if b_aa_common { 0 } else { b_aa };
+            if let Some((sb, sa, ab, aa)) = normalize_enhanced_global(b_sb, b_sa, ab, aa) {
+                scoped_flags |= BG_FLAG_ENHANCED_BUF;
+                out.words[1] = u64::from(sb) | (u64::from(sa) << 32);
+                out.words[2] = u64::from(ab) | (u64::from(aa) << 32);
+            }
+        }
+        out.words[0] = BG_MODE_SCOPED | (scoped_flags << 8) | ((res_count as u64) << 16);
         out.len = 3 + res_count;
         return out;
     }
@@ -2853,13 +2884,94 @@ pub(super) fn apply_barrier_groups_packed(this: This, w: &[u64]) {
             crate::host::rec::SCOPED_STATS[6].fetch_add(1, Relaxed);
         }
         BG_MODE_SCOPED => {
-            let mut host: crate::draw::Few<Barrier, 16> = crate::draw::Few::new_with(UAV_BARRIER);
-            let mut seen: crate::draw::Few<usize, 16> = crate::draw::Few::new_with(0);
-            let mut fallback = false;
             let allows_uav = |r: &ID3D12Resource| {
                 // SAFETY: live D3D12 resource.
                 unsafe { r.GetDesc() }.Flags.0 & D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS.0 != 0
             };
+            // Fast path: promote pure buffer barriers to native stage-scoped
+            // `D3D12_BUFFER_BARRIER` via `ID3D12GraphicsCommandList7::Barrier`,
+            // allowing compute-only syncs without stalling graphics/raster waves
+            // on AMD RDNA2. (`list.list.cast()` derefs `Rec`, flushing any held
+            // legacy barriers first to guarantee strict command order.)
+            if (flags & BG_FLAG_ENHANCED_BUF) != 0
+                && w.len() >= 3 + res_count
+                && enhanced_barriers_supported(&list.list)
+                && let Ok(l7) = list.list.cast::<ID3D12GraphicsCommandList7>()
+            {
+                let sb = w[1] as u32;
+                let sa = (w[1] >> 32) as u32;
+                let ab = w[2] as u32;
+                let aa = (w[2] >> 32) as u32;
+                let uav_bit = D3D12_BARRIER_ACCESS_UNORDERED_ACCESS.0 as u32;
+                let needs_uav = (ab & uav_bit) != 0 || (aa & uav_bit) != 0;
+                let mut seen: crate::draw::Few<usize, 16> = crate::draw::Few::new_with(0);
+                let mut bufs: Vec<D3D12_BUFFER_BARRIER> = Vec::with_capacity(res_count);
+                let mut enh_ok = true;
+                for &tagged in &w[3..3 + res_count] {
+                    if (tagged & 1) != 0 {
+                        enh_ok = false;
+                        break;
+                    }
+                    let ptr = (tagged & !1) as This;
+                    let Some((bptr, bytes)) = crate::resource::buffer_bytes(ptr) else {
+                        enh_ok = false;
+                        break;
+                    };
+                    let Some(shadow) = crate::shadow::peek(bptr as u64, bytes) else {
+                        enh_ok = false;
+                        break;
+                    };
+                    if needs_uav && !allows_uav(&shadow.buffer) {
+                        // A read-only buffer cannot have been written by a UAV shader.
+                        if ab == uav_bit && (aa & uav_bit) == 0 {
+                            continue;
+                        }
+                        enh_ok = false;
+                        break;
+                    }
+                    let raw = shadow.buffer.as_raw() as usize;
+                    if !seen.contains(&raw) {
+                        list.keep(&shadow.buffer);
+                        seen.push(raw);
+                        bufs.push(D3D12_BUFFER_BARRIER {
+                            SyncBefore: D3D12_BARRIER_SYNC(sb as i32),
+                            SyncAfter: D3D12_BARRIER_SYNC(sa as i32),
+                            AccessBefore: D3D12_BARRIER_ACCESS(ab as i32),
+                            AccessAfter: D3D12_BARRIER_ACCESS(aa as i32),
+                            pResource: std::mem::ManuallyDrop::new(Some(shadow.buffer.clone())),
+                            Offset: 0,
+                            Size: u64::MAX,
+                        });
+                    }
+                }
+                if enh_ok {
+                    if flags & BG_FLAG_BUF_WRITE != 0 {
+                        with_state(this, |_, state| state.synced());
+                    }
+                    if !bufs.is_empty() {
+                        let group = [D3D12_BARRIER_GROUP {
+                            Type: D3D12_BARRIER_TYPE_BUFFER,
+                            NumBarriers: bufs.len() as u32,
+                            Anonymous: D3D12_BARRIER_GROUP_0 { pBufferBarriers: bufs.as_ptr() },
+                        }];
+                        // SAFETY: open command list, live kept resources, validated D3D12 sync/access masks.
+                        unsafe { l7.Barrier(&group) };
+                        for b in bufs {
+                            drop(std::mem::ManuallyDrop::into_inner(b.pResource));
+                        }
+                        crate::host::rec::SCOPED_STATS[10].fetch_add(1, Relaxed);
+                    } else {
+                        crate::host::rec::SCOPED_STATS[6].fetch_add(1, Relaxed);
+                    }
+                    return;
+                }
+                for b in bufs {
+                    drop(std::mem::ManuallyDrop::into_inner(b.pResource));
+                }
+            }
+            let mut host: crate::draw::Few<Barrier, 16> = crate::draw::Few::new_with(UAV_BARRIER);
+            let mut seen: crate::draw::Few<usize, 16> = crate::draw::Few::new_with(0);
+            let mut fallback = false;
             for &tagged in w.get(3..3 + res_count).unwrap_or_default() {
                 let is_tex = (tagged & 1) != 0;
                 let ptr = (tagged & !1) as This;
@@ -3374,7 +3486,7 @@ mod tests {
         let p = pack_barrier_groups_with(1, g_buf_ro.as_ptr().cast(), known);
         assert_eq!(p.words[0] & 0xff, BG_MODE_SKIP);
 
-        // 4. Buffer UAV -> SRV: SCOPED with buf write flag
+        // 4. Buffer UAV -> SRV: SCOPED with buf write + native enhanced buffer barrier flags
         let bb_uav = [RawBufferBarrier {
             sync_before: D3D12_BARRIER_SYNC_COMPUTE_SHADING.0 as u32,
             sync_after: D3D12_BARRIER_SYNC_COMPUTE_SHADING.0 as u32,
@@ -3387,7 +3499,17 @@ mod tests {
         let g_buf_uav = [RawBarrierGroup { kind: 2, num: 1, ptr: bb_uav.as_ptr().cast() }];
         let p = pack_barrier_groups_with(1, g_buf_uav.as_ptr().cast(), known);
         assert_eq!(p.words[0] & 0xff, BG_MODE_SCOPED);
-        assert_eq!((p.words[0] >> 8) & 0xff, BG_FLAG_BUF_WRITE);
+        assert_eq!((p.words[0] >> 8) & 0xff, BG_FLAG_BUF_WRITE | BG_FLAG_ENHANCED_BUF);
+        assert_eq!(
+            p.words[1],
+            u64::from(D3D12_BARRIER_SYNC_COMPUTE_SHADING.0 as u32)
+                | (u64::from(D3D12_BARRIER_SYNC_COMPUTE_SHADING.0 as u32) << 32)
+        );
+        assert_eq!(
+            p.words[2],
+            u64::from(D3D12_BARRIER_ACCESS_UNORDERED_ACCESS.0 as u32)
+                | (u64::from(D3D12_BARRIER_ACCESS_SHADER_RESOURCE.0 as u32) << 32)
+        );
         assert_eq!(p.words[3], fake_buf as u64);
 
         // 5. Compute-only Global barrier: ENHANCED_GLOBAL preserving COMPUTE_SHADING
@@ -3547,6 +3669,25 @@ mod tests {
                     Anonymous: D3D12_BARRIER_GROUP_0 { pGlobalBarriers: global.as_ptr() },
                 }];
                 unsafe { l7.Barrier(&group) };
+                // 3. Enhanced buffer barriers on UAV-capable buffer (same validated masks).
+                let bufs = [D3D12_BUFFER_BARRIER {
+                    SyncBefore: D3D12_BARRIER_SYNC(sb as i32),
+                    SyncAfter: D3D12_BARRIER_SYNC(sa as i32),
+                    AccessBefore: D3D12_BARRIER_ACCESS(ab as i32),
+                    AccessAfter: D3D12_BARRIER_ACCESS(aa as i32),
+                    pResource: std::mem::ManuallyDrop::new(Some(buf_uav.clone())),
+                    Offset: 0,
+                    Size: u64::MAX,
+                }];
+                let buf_group = [D3D12_BARRIER_GROUP {
+                    Type: D3D12_BARRIER_TYPE_BUFFER,
+                    NumBarriers: 1,
+                    Anonymous: D3D12_BARRIER_GROUP_0 { pBufferBarriers: bufs.as_ptr() },
+                }];
+                unsafe { l7.Barrier(&buf_group) };
+                for b in bufs {
+                    drop(std::mem::ManuallyDrop::into_inner(b.pResource));
+                }
             }
         }
 

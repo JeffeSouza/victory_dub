@@ -52,8 +52,9 @@ pub(crate) static STATS: [std::sync::atomic::AtomicU64; 2] = [const { std::sync:
 /// Breakdown of scoped/elided UAV barriers since the last frame-rate line:
 /// `[0] scoped_buf_uav`, `[1] skipped_read_buf`, `[2] global_uav_fallback`,
 /// `[3] barrier_groups`, `[4] pipeline_sync`, `[5] pipeline_sync_scoped`,
-/// `[6] groups_skipped`, `[7] groups_scoped`, `[8] groups_enh_global`, `[9] groups_fallback`.
-pub(crate) static SCOPED_STATS: [std::sync::atomic::AtomicU64; 10] = [const { std::sync::atomic::AtomicU64::new(0) }; 10];
+/// `[6] groups_skipped`, `[7] groups_scoped`, `[8] groups_enh_global`,
+/// `[9] groups_fallback`, `[10] groups_enh_buf`.
+pub(crate) static SCOPED_STATS: [std::sync::atomic::AtomicU64; 11] = [const { std::sync::atomic::AtomicU64::new(0) }; 11];
 
 pub(crate) struct Rec {
     list: ID3D12GraphicsCommandList,
@@ -94,9 +95,25 @@ impl Rec {
         }
         // SAFETY: a plain copy of the descriptions; nothing is released
         // through them (their pointers are borrowed, `ManuallyDrop`).
-        held.0.extend(barriers.iter().map(|b| unsafe { std::ptr::read(b) }));
+        // Deduplicate consecutive identical UAV barriers (or any UAV barrier
+        // when a global UAV(NULL) is already pending in the same held batch
+        // with zero draw/dispatch/copy work in between).
+        let mut has_global_uav = held.0.iter().any(|b| uav_resource(b) == Some(0));
+        for b in barriers {
+            if let Some(uav_ptr) = uav_resource(b) {
+                if has_global_uav {
+                    continue;
+                }
+                if uav_ptr == 0 {
+                    has_global_uav = true;
+                } else if held.0.iter().any(|h| uav_resource(h) == Some(uav_ptr)) {
+                    continue;
+                }
+            }
+            held.0.push(unsafe { std::ptr::read(b) });
+        }
         STATS[0].fetch_add(1, Relaxed);
-        self.any.store(true, Relaxed);
+        self.any.store(!held.0.is_empty(), Relaxed);
     }
 
     /// What is held goes to the list, in one call.
@@ -111,6 +128,19 @@ impl Rec {
         unsafe { self.list.ResourceBarrier(&held.0) };
         held.0.clear();
         STATS[1].fetch_add(1, Relaxed);
+    }
+}
+
+/// If `b` is a UAV barrier, returns `Some(0)` for global `UAV(NULL)` or
+/// `Some(raw_ptr)` for a resource-scoped UAV barrier; `None` otherwise.
+fn uav_resource(b: &D3D12_RESOURCE_BARRIER) -> Option<usize> {
+    if b.Type != D3D12_RESOURCE_BARRIER_TYPE_UAV {
+        return None;
+    }
+    // SAFETY: `b.Type == D3D12_RESOURCE_BARRIER_TYPE_UAV`; borrowed pointer read.
+    unsafe {
+        let p = b.Anonymous.UAV.pResource.as_ref();
+        Some(p.map_or(0, |r| windows::core::Interface::as_raw(r) as usize))
     }
 }
 
@@ -147,11 +177,11 @@ pub(crate) fn line(frames: f64) {
             "barrier calls per frame (VICTORY_JOIN_BARRIERS): {asked:.0} asked for, {made:.0} made of them"
         );
     }
-    let [scoped, skipped, fallback, groups, syncs, sync_scoped, g_skip, g_scoped, g_enh, g_fb] =
-        [0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map(|i| SCOPED_STATS[i].swap(0, Relaxed) as f64 / frames);
+    let [scoped, skipped, fallback, groups, syncs, sync_scoped, g_skip, g_scoped, g_enh, g_fb, g_enh_buf] =
+        [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(|i| SCOPED_STATS[i].swap(0, Relaxed) as f64 / frames);
     if scoped + skipped + fallback + groups + syncs > 0.0 {
         tracing::info!(
-            "scoped barriers per frame (VICTORY_SCOPED_BARRIERS={}): legacy [{scoped:.0} scoped, {skipped:.0} read-only skip, {fallback:.0} fallback] | enhanced groups {groups:.0} -> [{g_skip:.0} skipped, {g_scoped:.0} scoped UAV, {g_enh:.0} enhanced global, {g_fb:.0} fallback] | syncs {syncs:.0} ({sync_scoped:.0} scoped)",
+            "scoped barriers per frame (VICTORY_SCOPED_BARRIERS={}): legacy [{scoped:.0} scoped, {skipped:.0} read-only skip, {fallback:.0} fallback] | enhanced groups {groups:.0} -> [{g_skip:.0} skipped, {g_enh_buf:.0} enhanced buf, {g_scoped:.0} scoped UAV, {g_enh:.0} enhanced global, {g_fb:.0} fallback] | syncs {syncs:.0} ({sync_scoped:.0} scoped)",
             u8::from(scoped_barriers())
         );
     }

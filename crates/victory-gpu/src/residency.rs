@@ -396,24 +396,23 @@ pub(crate) fn compute_vram_policy(
             dedicated_bytes,
             local_budget_bytes,
             shared_budget_bytes,
-            texture_keep_percent: 68,
-            // An 8 GB card's boot budget (~7.4 GB) is not its gameplay
-            // budget. DWM and the title's first world frame commonly lower
-            // the live budget to ~5.9 GB, so admitting textures at 78% of
-            // the boot budget leaves the process 0.5-1.3 GB over budget.
-            // Reserve a larger slice for invisible targets and stop the
-            // bindless queue earlier; safe mode's 40% keep watermark then
-            // drains idle copies without starving the visible working set.
-            texture_room_percent: 65,
-            targets_room_mb: 2048,
+            // Maintain strict monotonic separation (`keep < reclaim < room`) so
+            // 8 GB cards never deadlock between eviction and texture admission:
+            // non-texture render targets + buffers hold ~3.6–4.0 GB on Series S,
+            // so `room_pct = 90` (~6.3 GB on a 7.0 GB budget) lets idle distant
+            // textures evict at 78% and immediately recycle pool slots for fresh
+            // NPC faces/walls without overflowing DXGI budget (95% hard cap).
+            texture_keep_percent: 78,
+            texture_room_percent: 90,
+            targets_room_mb: 1024,
             card_buffers_min_kb: 512,
             card_buffers_max_mb: (budget_mb / 8).clamp(512, 768),
             card_windows_mb: 0,
             card_windows_percent: 72,
             windows_bar_mb: 0,
             windows_bar_percent: 72,
-            pool_reclaim_percent: 76,
-            pool_spare_kept: 2,
+            pool_reclaim_percent: 87,
+            pool_spare_kept: 3,
             staging_nonlocal_cap_mb: if tight_host_ram { 128 } else { 512 },
             window_budget_mb: if tight_host_ram { 96 } else { 256 },
         },
@@ -495,6 +494,30 @@ pub(crate) fn compute_vram_policy(
             staging_nonlocal_cap_mb: if tight_host_ram { 256 } else { u64::MAX },
             window_budget_mb: if tight_host_ram { 256 } else { 1024 },
         },
+    }
+}
+
+/// Whether this process reserves the local video memory Windows offers
+/// (`VICTORY_VRAM_RESERVE`, on unless `0`). Calling
+/// `IDXGIAdapter3::SetVideoMemoryReservation` tells WDDM VidMM our minimum
+/// working set so background apps cannot trim our budget below it and idle
+/// background allocations are demoted out of VRAM first.
+pub(crate) fn vram_reserve_on() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("VICTORY_VRAM_RESERVE").is_none_or(|v| v != "0"))
+}
+
+/// Target local VRAM reservation in bytes, or `None` when the current
+/// reservation is already close enough to `available` (within 64 MiB and not
+/// above it).
+pub(crate) fn vram_reservation_target(available: u64, current: u64) -> Option<u64> {
+    if available == 0 {
+        return None;
+    }
+    if current == 0 || current > available || available.abs_diff(current) >= (64 << 20) {
+        Some(available)
+    } else {
+        None
     }
 }
 
@@ -679,10 +702,18 @@ mod tests {
         assert!(p12.texture_keep_percent <= p16_16ram.texture_keep_percent);
         assert!(p16_16ram.texture_keep_percent < p16_32ram.texture_keep_percent);
         assert!(p16_32ram.texture_keep_percent < p24.texture_keep_percent);
-        assert_eq!(p8.texture_keep_percent, 68);
-        assert_eq!(p8.texture_room_percent, 65);
-        assert_eq!(p8.targets_room_mb, 2048);
+        assert_eq!(p8.texture_keep_percent, 78);
+        assert_eq!(p8.texture_room_percent, 90);
+        assert!(p8.texture_keep_percent < p8.pool_reclaim_percent);
+        assert!(p8.pool_reclaim_percent < p8.texture_room_percent);
+        assert_eq!(p8.targets_room_mb, 1024);
         assert_eq!(p8.card_buffers_max_mb, 768);
+        // DXGI VRAM reservation hysteresis
+        assert_eq!(vram_reservation_target(0, 0), None);
+        assert_eq!(vram_reservation_target(3800 * MIB, 0), Some(3800 * MIB));
+        assert_eq!(vram_reservation_target(3800 * MIB, 3760 * MIB), None);
+        assert_eq!(vram_reservation_target(3500 * MIB, 3800 * MIB), Some(3500 * MIB));
+        assert_eq!(vram_reservation_target(4000 * MIB, 3800 * MIB), Some(4000 * MIB));
         // 16 GB GPU on 16 GB RAM evicts idle textures at 86% while keeping 94% room_pct
         // so `resource::room()` never false-latches `!room` at 12.8/14.9 GB VRAM.
         assert_eq!(p16_16ram.texture_keep_percent, 86);

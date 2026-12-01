@@ -525,22 +525,24 @@ pub fn build_tier_plan(root: &Path, hw: &HardwareInfo, s: &LauncherSettings) -> 
         }
         "Medium" => {
             env.insert("VICTORY_TEXTURE_MAX".into(), "1024".into());
-            env.insert("VICTORY_TEXTURE_ROOM_PERCENT".into(), "75".into());
-            env.insert("VICTORY_TEXTURE_KEEP_PERCENT".into(), "60".into());
+            env.insert("VICTORY_TEXTURE_ROOM_PERCENT".into(), "90".into());
+            env.insert("VICTORY_TEXTURE_KEEP_PERCENT".into(), "80".into());
             env.insert("VICTORY_CARD_BUFFERS_MB".into(), "1024".into());
             env.insert("VICTORY_CARD_WINDOWS_MB".into(), "768".into());
             env.insert("VICTORY_CARD_WINDOWS_PERCENT".into(), "70".into());
-            env.insert("VICTORY_CARD_ROOM_FOR_TARGETS_MB".into(), "2560".into());
+            env.insert("VICTORY_CARD_ROOM_FOR_TARGETS_MB".into(), "1280".into());
         }
         _ => {
-            // Tuned RX 6600 / 8 GB Low tier (crisp 1024px mips without dropping top mip on close trunks)
+            // Tuned RX 6600 / 8 GB Low tier: monotonic keep(78) < room(90) lets idle
+            // textures evict and recycle pool slots for fresh NPC faces/walls without
+            // deadlocking admission below the ~5.5 GB Series S baseline footprint.
             env.insert("VICTORY_TEXTURE_MAX".into(), "1024".into());
-            env.insert("VICTORY_TEXTURE_KEEP_PERCENT".into(), "62".into());
-            env.insert("VICTORY_TEXTURE_ROOM_PERCENT".into(), "74".into());
+            env.insert("VICTORY_TEXTURE_KEEP_PERCENT".into(), "78".into());
+            env.insert("VICTORY_TEXTURE_ROOM_PERCENT".into(), "90".into());
             env.insert("VICTORY_TEXTURE_STAGE_MB".into(), "64".into());
             env.insert("VICTORY_CARD_BUFFERS_MIN_KB".into(), "128".into());
             env.insert("VICTORY_CARD_BUFFERS_MB".into(), "512".into());
-            env.insert("VICTORY_CARD_ROOM_FOR_TARGETS_MB".into(), "1536".into());
+            env.insert("VICTORY_CARD_ROOM_FOR_TARGETS_MB".into(), "1024".into());
             env.insert("VICTORY_SEGMENT_TIGHT".into(), "80".into());
             env.insert("VICTORY_WINDOWS_BAR_MB".into(), "0".into());
             env.insert("VICTORY_CARD_WINDOWS_MB".into(), "0".into());

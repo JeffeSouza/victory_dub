@@ -844,16 +844,6 @@ pub(crate) unsafe fn texture(
     }
     #[cfg_attr(not(feature = "diagnostics"), allow(unused_variables))]
     let (piece, heap, again) = lock(&TEXTURES).take_ripe(info.SizeInBytes, info.Alignment.max(1), now(), Ripe::now(), || {
-        // Hard DXGI VRAM headroom guard: never allocate a brand-new 64 MiB
-        // WDDM texture block if doing so would push process VRAM above 94% of
-        // the live budget (prevents WDDM PCIe x8 paging slowdowns on 8 GB GPUs
-        // while existing pool blocks continue to be reused freely).
-        if let Some([budget, used, ..]) = crate::host::made_host().and_then(|h| h.video_memory())
-            && budget > 0
-            && used.saturating_add(BLOCK) > budget / 100 * 94
-        {
-            return None;
-        }
         let desc = D3D12_HEAP_DESC {
             SizeInBytes: BLOCK,
             Properties: D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_DEFAULT, ..Default::default() },

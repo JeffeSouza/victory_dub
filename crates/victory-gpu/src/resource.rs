@@ -1953,19 +1953,20 @@ fn room_now(memory: Option<[u64; 4]>) -> bool {
             // room for them (`crate::shadow::ram_tight`).
             let percent = if crate::shadow::ram_tight() { room_percent().saturating_sub(3) } else { room_percent() };
             let pool_free = crate::pool::texture_room();
-            // When `pool_tex` already holds >= 8 MiB of pre-allocated free
-            // slices (reclaimed from evicted distant textures) and raw VRAM is
-            // within the live DXGI budget, uploading reuses existing pool blocks
-            // at zero extra DXGI VRAM cost — never refuse uploads or drop slots
-            // to `null_no_room` green/black textures while tens of MiB sit empty.
-            if pool_free >= (8 << 20) && used < budget {
+            // Fast-path reuse of already-allocated free slices inside `pool_tex`:
+            // - With >= 64 MiB free in the pool, reuse freely up to 97% of DXGI
+            //   budget (uploads fit in existing blocks with zero new WDDM heaps).
+            // - With >= 16 MiB free, reuse up to 94% of DXGI budget (leaves
+            //   ~390 MiB headroom on 8 GB GPUs so WDDM never spills over PCIe).
+            if (pool_free >= (64 << 20) && used < budget / 100 * 97)
+                || (pool_free >= (16 << 20) && used < budget / 100 * 94)
+            {
                 return true;
             }
-            // Only enforce the raw DXGI VRAM ceiling (95%) when the texture pool
-            // has <256 MiB of pre-allocated free space left (so uploading would
-            // actually require a new 64 MiB WDDM block). When >=256 MiB is already
-            // free inside `pool_tex`, reuse it freely without starving mip upgrades.
-            (pool_free >= (256 << 20) || used < budget / 100 * 95)
+            // Enforce the raw DXGI VRAM ceiling (93%) when the texture pool has
+            // <256 MiB free so adding a 64 MiB WDDM block stays <= ~94-95% of
+            // `vram_budget_mb` without falling back to unpooled committed heaps.
+            (pool_free >= (256 << 20) || used < budget / 100 * 93)
                 && used.saturating_sub(pool_free)
                     + crate::shadow::card_room_kept()
                     + targets_room_kept()

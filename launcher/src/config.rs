@@ -593,15 +593,10 @@ pub fn build_tier_plan(root: &Path, hw: &HardwareInfo, s: &LauncherSettings) -> 
     env.insert("VICTORY_TEXTURE_DUE_CURSOR".into(), "1".into());
     env.insert("VICTORY_MEMORY_PEEL".into(), "2".into());
     env.insert("VICTORY_MEMORY_UINT4".into(), "1".into());
-    // When `warm --library` has persisted `host-pipelines.bin` on 24 GB+ RAM PCs,
-    // preload all pipelines at startup for 0 ms first-draw stutter in new areas.
-    let pipe_dir = root.join("cache").join("pipelines");
-    if hw.ram_gb >= 24
-        && pipe_dir.join("warm-lib-done.txt").exists()
-        && pipe_dir.join("host-pipelines.bin").exists()
-    {
-        env.insert("VICTORY_EARLY_ALL".into(), "1".into());
-    }
+    // Note: keep `VICTORY_EARLY_ALL` unset! `host-pipelines.bin` (from `warm --library`)
+    // already loads pipelines on-demand with zero compile stutter (`made=0`), whereas
+    // `VICTORY_EARLY_ALL=1` forces all ~84k D3D12 PSOs into driver memory at startup
+    // (+1.6 GB VRAM / +7 GB RAM on 8 GB GPUs, starving `pool_tex` and thrashing VRAM).
 
     // CPU threads
     let t = hw.threads;

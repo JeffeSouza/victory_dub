@@ -412,8 +412,8 @@ bool is_probe_garbage(float3 c) {
     if (c.g > 1.42 * max(c.r, c.b) && c.g > 0.015) return true;
     // 4) Neon cyan probe garbage (near-zero red with green ~>= blue).
     if (c.r < 0.30 * min(c.g, c.b) && c.g > 0.85 * c.b && max(c.g, c.b) > 0.015) return true;
-    // 5) Neon yellow/lime probe garbage (keeps warm orange sunsets where r > 1.25 * g).
-    if (c.b < 0.25 * min(c.r, c.g) && c.g > 0.82 * c.r && max(c.r, c.g) > 0.04) return true;
+    // 5) Neon yellow/lime probe garbage (keeps warm indoor tungsten lamps and sunsets intact).
+    if (c.b < 0.25 * min(c.r, c.g) && c.g > 0.88 * c.r && max(c.r, c.g) > 0.04) return true;
     return false;
 }
 #endif

@@ -3339,7 +3339,10 @@ impl State {
             // had its colour only in the launches that entered the world
             // under the line. `VICTORY_REUPLOAD_WHEN_FULL=0`: refused, as
             // before.
-            if !room {
+            // Never refuse or mip-crush source textures during a one-shot
+            // character/NPC decoration bake (`baking == true`), otherwise the
+            // NPC's baked face/skin texture stays missing or broken for the run.
+            if !room && !baking {
                 let has_its_texture = reupload_when_full()
                     && heap.handle(index).is_some_and(|handle| host.texture_slot_made_from(index, handle));
                 // Or takes the place of what the slot shows, no bigger
@@ -3480,7 +3483,8 @@ impl State {
                     at_once();
                 }
                 let again = partly.map(|mapped| (frame + 1, mapped));
-                let memory = if again.is_none() && heap_recheck() { crate::texture::title_span(resource, first) } else { None };
+                let memory =
+                    if again.is_none() && (heap_recheck() || baking) { crate::texture::title_span(resource, first) } else { None };
                 match memory {
                     Some((at, len)) => schedule_recheck(at, len),
                     None => host.texture_slot_done(index, write, again),
@@ -3588,7 +3592,7 @@ impl State {
             // yet, makes it anew. (Kept for those until now: every partly
             // streamed texture of the heap held a staging buffer of its full
             // size for good.)
-            let memory = if again.is_none() && heap_recheck() {
+            let memory = if again.is_none() && (heap_recheck() || baking) {
                 crate::texture::staged_memory(resource)
             } else {
                 None

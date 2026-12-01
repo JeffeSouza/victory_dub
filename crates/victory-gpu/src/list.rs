@@ -2605,6 +2605,7 @@ fn pack_barrier_groups_with(
         | D3D12_BARRIER_ACCESS_RAYTRACING_ACCELERATION_STRUCTURE_READ.0
         | D3D12_BARRIER_ACCESS_SHADING_RATE_SOURCE.0
         | D3D12_BARRIER_ACCESS_NO_ACCESS.0) as u32;
+    const LAYOUT_COMMON: u32 = D3D12_BARRIER_LAYOUT_COMMON.0 as u32;
     const LAYOUT_UAV: u32 = D3D12_BARRIER_LAYOUT_UNORDERED_ACCESS.0 as u32;
     const LAYOUT_DIRECT_UAV: u32 = D3D12_BARRIER_LAYOUT_DIRECT_QUEUE_UNORDERED_ACCESS.0 as u32;
     const LAYOUT_COMPUTE_UAV: u32 = D3D12_BARRIER_LAYOUT_COMPUTE_QUEUE_UNORDERED_ACCESS.0 as u32;
@@ -2727,11 +2728,19 @@ fn pack_barrier_groups_with(
                     {
                         continue;
                     }
-                    // HostList::transition already handles RT/DSV/SRV/COPY/COMMON layout transitions.
-                    // Only UAV texture writes require a host UAV barrier.
+                    // HostList::transition already handles RT/DSV/SRV/COPY layout transitions.
+                    // Emit a resource-scoped host UAV barrier when the prior state was UAV
+                    // or when a COMMON-layout texture stays in COMMON/UAV (same-state
+                    // hazard where `HostList::transition` emits no transition barrier).
                     let was_uav = (b.access_before & ACCESS_UAV) != 0
                         || (b.access_before == ACCESS_COMMON
-                            && matches!(b.layout_before, LAYOUT_UAV | LAYOUT_DIRECT_UAV | LAYOUT_COMPUTE_UAV));
+                            && (matches!(b.layout_before, LAYOUT_UAV | LAYOUT_DIRECT_UAV | LAYOUT_COMPUTE_UAV)
+                                || (b.layout_before == LAYOUT_COMMON
+                                    && ((b.access_after & ACCESS_UAV) != 0
+                                        || matches!(
+                                            b.layout_after,
+                                            LAYOUT_COMMON | LAYOUT_UAV | LAYOUT_DIRECT_UAV | LAYOUT_COMPUTE_UAV
+                                        )))));
                     if !was_uav {
                         continue;
                     }

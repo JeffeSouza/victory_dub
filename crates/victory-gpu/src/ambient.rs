@@ -371,6 +371,26 @@ void gather(uint3 at : SV_DispatchThreadID, uint gid : SV_GroupIndex) {
 }
 #endif
 
+#if defined(REFLECT) || defined(RAISE) || defined(AIR)
+// Filter uninitialized/corrupted RT-off screen-probe, volumetric air, and
+// reflection garbage tiles/sparkles while keeping natural blue skies, foliage
+// bounce, and warm golden sunsets intact.
+bool is_probe_garbage(float3 c) {
+    if (any(isnan(c)) || any(isinf(c))) return true;
+    // 1) Magenta / pink / purple probe garbage (low green vs red & blue).
+    if (c.g < 0.78 * min(c.r, c.b) && max(c.r, c.b) > 0.015) return true;
+    // 2) Violet / hyper-saturated blue garbage.
+    if (c.b > 2.2 * c.g && c.b > 1.15 * c.r && c.b > 0.015) return true;
+    // 3) Neon green probe garbage (real foliage bounce retains warm red light).
+    if (c.g > 1.42 * max(c.r, c.b) && c.g > 0.015) return true;
+    // 4) Neon cyan probe garbage (near-zero red with green ~>= blue).
+    if (c.r < 0.30 * min(c.g, c.b) && c.g > 0.85 * c.b && max(c.g, c.b) > 0.015) return true;
+    // 5) Neon yellow/lime probe garbage (keeps warm indoor tungsten lamps and sunsets intact).
+    if (c.b < 0.25 * min(c.r, c.g) && c.g > 0.88 * c.r && max(c.r, c.g) > 0.04) return true;
+    return false;
+}
+#endif
+
 #ifdef AIR
 RWTexture3D<float3> scattered : register(u0);
 // No more than a multiple of the light around: of the room as the last
@@ -393,28 +413,12 @@ void clear_air(uint3 at : SV_DispatchThreadID) {
         return;
     }
     c = max(c, 0.0);
+    if (is_probe_garbage(c)) {
+        scattered[at] = 0.0;
+        return;
+    }
     float has = dot(c, LUMA);
     if (has > cap) scattered[at] = c * (cap / has);
-}
-#endif
-
-#if defined(REFLECT) || defined(RAISE)
-// Filter uninitialized/corrupted RT-off screen-probe and reflection garbage
-// tiles/sparkles while keeping natural blue skies, foliage bounce, and warm
-// golden sunsets intact.
-bool is_probe_garbage(float3 c) {
-    if (any(isnan(c)) || any(isinf(c))) return true;
-    // 1) Magenta / pink / purple probe garbage (low green vs red & blue).
-    if (c.g < 0.78 * min(c.r, c.b) && max(c.r, c.b) > 0.015) return true;
-    // 2) Violet / hyper-saturated blue garbage.
-    if (c.b > 2.2 * c.g && c.b > 1.15 * c.r && c.b > 0.015) return true;
-    // 3) Neon green probe garbage (real foliage bounce retains warm red light).
-    if (c.g > 1.42 * max(c.r, c.b) && c.g > 0.015) return true;
-    // 4) Neon cyan probe garbage (near-zero red with green ~>= blue).
-    if (c.r < 0.30 * min(c.g, c.b) && c.g > 0.85 * c.b && max(c.g, c.b) > 0.015) return true;
-    // 5) Neon yellow/lime probe garbage (keeps warm indoor tungsten lamps and sunsets intact).
-    if (c.b < 0.25 * min(c.r, c.g) && c.g > 0.88 * c.r && max(c.r, c.g) > 0.04) return true;
-    return false;
 }
 #endif
 

@@ -1954,12 +1954,13 @@ fn room_now(memory: Option<[u64; 4]>) -> bool {
             let percent = if crate::shadow::ram_tight() { room_percent().saturating_sub(3) } else { room_percent() };
             let pool_free = crate::pool::texture_room();
             // Fast-path reuse of already-allocated free slices inside `pool_tex`:
-            // - With >= 64 MiB free in the pool, reuse freely up to 97% of DXGI
-            //   budget (uploads fit in existing blocks with zero new WDDM heaps).
-            // - With >= 16 MiB free, reuse up to 94% of DXGI budget (leaves
-            //   ~390 MiB headroom on 8 GB GPUs so WDDM never spills over PCIe).
-            if (pool_free >= (64 << 20) && used < budget / 100 * 97)
-                || (pool_free >= (16 << 20) && used < budget / 100 * 94)
+            // - With >= 64 MiB free in the pool, reuse freely up to 99% of DXGI
+            //   budget (uploads fit in existing blocks with zero new WDDM heaps,
+            //   preventing false `null_no_room` green trees and 20k/s refusal
+            //   storms when 120-220 MiB of free slices sit idle inside `pool_tex`).
+            // - With >= 16 MiB free, reuse up to 96% of DXGI budget.
+            if (pool_free >= (64 << 20) && used < budget / 100 * 99)
+                || (pool_free >= (16 << 20) && used < budget / 100 * 96)
             {
                 return true;
             }

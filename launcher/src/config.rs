@@ -557,6 +557,10 @@ pub fn build_tier_plan(root: &Path, hw: &HardwareInfo, s: &LauncherSettings) -> 
         env.insert("VICTORY_WINDOW_BUDGET_MB".into(), "96".into());
     } else {
         env.insert("VICTORY_FILE_PHYSICAL".into(), "0".into());
+        // On 24-32+ GB hosts, Windows standby cache + locked working set can
+        // push `ullAvailPhys` below 3 GiB even with 15+ GiB free commit; use
+        // the 1.5/2.5 GiB physical-only line so sweep doesn't falsely wipe pools.
+        env.insert("VICTORY_PRESSURE_PHYSICAL".into(), "1".into());
         env.insert("VICTORY_WINDOW_IDLE_MS".into(), "6000".into());
         env.insert("VICTORY_WINDOW_BUDGET_MB".into(), "512".into());
     }

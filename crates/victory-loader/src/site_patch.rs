@@ -96,6 +96,47 @@ unsafe fn write_checked(base: usize, site: &Site, code: &[u8]) -> Patched {
     Patched::Done
 }
 
+/// Byte-verified dynamic patch helper (used by `victory_game::near` patches).
+///
+/// # Safety
+/// The image of `size` bytes at `base` stays mapped and no thread executes its code yet.
+#[cfg(windows)]
+pub unsafe fn write_dynamic(
+    base: usize,
+    size: usize,
+    rva: usize,
+    expected: &[u8],
+    replacement: &[u8],
+) -> Patched {
+    if replacement.len() > expected.len() {
+        return Patched::Failed("replacement longer than expected");
+    }
+    if rva.checked_add(expected.len()).is_none_or(|end| end > size) {
+        return Patched::Failed("outside the image");
+    }
+    // SAFETY: bounds checked above.
+    let there = unsafe { std::slice::from_raw_parts((base + rva) as *const u8, expected.len()) };
+    if there != expected {
+        return Patched::Differs;
+    }
+    use windows_sys::Win32::System::Diagnostics::Debug::FlushInstructionCache;
+    use windows_sys::Win32::System::Memory::{PAGE_EXECUTE_READWRITE, VirtualProtect};
+    use windows_sys::Win32::System::Threading::GetCurrentProcess;
+
+    let at = base + rva;
+    let mut old = 0;
+    // SAFETY: bounds checked, no title threads running yet.
+    unsafe {
+        if VirtualProtect(at as *const _, replacement.len(), PAGE_EXECUTE_READWRITE, &mut old) == 0 {
+            return Patched::Failed("Windows would not make it writable");
+        }
+        std::ptr::copy_nonoverlapping(replacement.as_ptr(), at as *mut u8, replacement.len());
+        VirtualProtect(at as *const _, replacement.len(), old, &mut old);
+        FlushInstructionCache(GetCurrentProcess(), at as *const _, replacement.len());
+    }
+    Patched::Done
+}
+
 /// Applies a group of dependent [`Change`]s transactionally: every site's
 /// length and original bytes are verified before *any* site is written.
 ///

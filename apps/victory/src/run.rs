@@ -432,6 +432,15 @@ pub fn run(
     unsafe {
         victory_loader::engine::apply_asked(image.base(), image.info().size_of_image as usize);
     }
+    // Near culling & shadow budget (`VICTORY_NEAR_*`, ported from Dark3581/VIctory-Near),
+    // byte-verified for build 1.0.2.1 before patching.
+    // SAFETY: the image stays mapped and nothing of it has run yet.
+    unsafe {
+        apply_near_settings(image.base(), image.info().size_of_image as usize, &hash);
+    }
+    // Disable the title's 30 s watchdog trap (+0x23cf683) so transient shader/stream stalls
+    // recover instead of ending the game as a crash (VICTORY_TITLE_WATCHDOG=1 leaves it on).
+    quiet_title_watchdog(image.base(), image.info().size_of_image as usize);
     #[cfg(feature = "diagnostics")]
     diagnostics(&image, &cfg);
     let late = LateDlls {
@@ -453,6 +462,101 @@ pub fn run(
     victory_hle::known_pipelines::flush();
     println!("title exited with {code}");
     Ok(())
+}
+
+/// Applies byte-verified `VICTORY_NEAR_*` culling & shadow patches (ported from
+/// Dark3581/VIctory-Near) directly to the mapped build 1.0.2.1 image before execution.
+///
+/// # Safety
+/// The image of `size` bytes at `base` stays mapped and no title thread runs yet.
+#[cfg(windows)]
+unsafe fn apply_near_settings(base: usize, size: usize, hash: &str) {
+    let any_set = victory_game::near::VARS
+        .iter()
+        .any(|v| std::env::var(v).ok().is_some_and(|s| !s.trim().is_empty()));
+    if !any_set {
+        return;
+    }
+    if !hash.eq_ignore_ascii_case(victory_game::near::BUILD) {
+        println!("near settings  left out (build hash differs from 1.0.2.1)");
+        return;
+    }
+    let get = |name: &str| std::env::var(name).ok();
+    let at = |rva: u32, len: usize| -> Option<Vec<u8>> {
+        let start = rva as usize;
+        if start.checked_add(len).is_none_or(|end| end > size) {
+            return None;
+        }
+        // SAFETY: bounds checked inside the mapped image.
+        let slice = unsafe { std::slice::from_raw_parts((base + start) as *const u8, len) };
+        Some(slice.to_vec())
+    };
+    match victory_game::near::patches(&get, &at) {
+        Ok(patches) if patches.is_empty() => {}
+        Ok(patches) => {
+            let mut applied = 0usize;
+            for p in &patches {
+                // SAFETY: image stays mapped and no title thread runs yet.
+                match unsafe {
+                    victory_loader::site_patch::write_dynamic(
+                        base,
+                        size,
+                        p.rva as usize,
+                        &p.old,
+                        &p.new,
+                    )
+                } {
+                    victory_loader::site_patch::Patched::Done => applied += 1,
+                    other => {
+                        tracing::warn!(
+                            patch = p.name,
+                            rva = format_args!("{:#x}", p.rva),
+                            ?other,
+                            "near settings: patch skipped"
+                        );
+                    }
+                }
+            }
+            let summary = victory_game::near::said(&get);
+            tracing::info!(applied, total = patches.len(), summary, "near settings applied");
+            println!("near settings  {applied}/{} patches applied ({summary})", patches.len());
+        }
+        Err(reason) => {
+            tracing::warn!(reason, "near settings: left out");
+            println!("near settings  left out ({reason})");
+        }
+    }
+}
+
+/// Disables the title's 30-second self-termination watchdog (+0x23cf683) by
+/// periodically setting bit 0 of its quit flag (+0x71b6340) after verifying the
+/// trap bytes. Set `VICTORY_TITLE_WATCHDOG=1` to leave the watchdog active.
+#[cfg(windows)]
+fn quiet_title_watchdog(base: usize, size: usize) {
+    const TRAP: usize = 0x23c_f683;
+    const TRAP_BYTES: [u8; 11] = [0xc7, 0x04, 0x25, 0x00, 0x00, 0x00, 0x00, 0x21, 0xd4, 0x8b, 0x4d];
+    const QUIT: usize = 0x71b_6340;
+    if std::env::var_os("VICTORY_TITLE_WATCHDOG").is_some_and(|v| v == "1") {
+        return;
+    }
+    if TRAP + TRAP_BYTES.len() > size || QUIT >= size {
+        return;
+    }
+    // SAFETY: bounds checked inside the mapped image.
+    let found = unsafe { std::slice::from_raw_parts((base + TRAP) as *const u8, TRAP_BYTES.len()) };
+    if found != TRAP_BYTES {
+        return;
+    }
+    tracing::info!("title 30 s watchdog quieted (VICTORY_TITLE_WATCHDOG=1 leaves it active)");
+    let flag = base + QUIT;
+    let _ = std::thread::Builder::new()
+        .name("victory-watchdog-off".to_owned())
+        .spawn(move || loop {
+            // SAFETY: writable static byte inside the mapped image (verified above).
+            let byte = unsafe { &*(flag as *const std::sync::atomic::AtomicU8) };
+            byte.fetch_or(1, std::sync::atomic::Ordering::SeqCst);
+            std::thread::sleep(std::time::Duration::from_millis(500));
+        });
 }
 
 /// The debugging aids (README): scheduled stack dumps, watched values and

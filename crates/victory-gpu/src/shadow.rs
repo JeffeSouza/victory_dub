@@ -118,6 +118,9 @@ pub(crate) struct Shadow {
     place: Option<(windows::Win32::Graphics::Direct3D12::ID3D12Heap, u64)>,
     /// Self weak handle for O(dirty) enrollment into [`DIRTY_CARDED`].
     self_weak: std::sync::OnceLock<std::sync::Weak<Shadow>>,
+    /// Set once removed from `BUFFERS` / `LOOSE` / `EXACT` so `ListViews`
+    /// hits verify liveness per-shadow without wiping the whole thread cache.
+    removed: std::sync::atomic::AtomicBool,
 }
 
 /// CPU-side backing for a copy whose shader-visible buffer lives in local VRAM.
@@ -3628,6 +3631,12 @@ pub(crate) fn let_go_idle() {
         card_window_idle_ms()
     };
     let max_vram_evict: usize = if vram_critical { 32 } else { 8 };
+    if tight || vram_emergency {
+        // Unpin stale `Arc<Shadow>` / `kept` refs held in cross-frame `ListViews`
+        // so `Arc::strong_count(s) == 1` succeeds and old LOOSE windows can evict
+        // instead of ballooning `shared_copies_mb[1]` under 16 GB RAM pressure.
+        crate::descriptor::host::request_list_views_drain_throttled(if vram_critical { 4_000 } else { 8_000 });
+    }
     let gone: Vec<Arc<Shadow>> = {
         // Held from the look to the removal: `loose` hands a copy out
         // under the same lock, so none is handed out in between.
@@ -3674,6 +3683,10 @@ pub(crate) fn let_go_idle() {
         gone_keys.into_iter().filter_map(|k| map.remove(&k)).collect()
     };
     if !gone.is_empty() {
+        for shadow in &gone {
+            shadow.mark_removed();
+        }
+        BUFFERS_REMOVED.fetch_add(1, Ordering::SeqCst);
         let (went, bytes) = (gone.len(), gone.iter().map(|s| s.len).sum::<u64>());
         crate::host::trail(|| {
             format!("sweep: {went} host copies of windows of title memory let go ({} KiB), held by no list and no slot", bytes >> 10)
@@ -3851,7 +3864,18 @@ impl Shadow {
             mapped: false,
             place: None,
             self_weak: std::sync::OnceLock::new(),
+            removed: std::sync::atomic::AtomicBool::new(false),
         }
+    }
+
+    #[inline]
+    pub(crate) fn is_removed(&self) -> bool {
+        self.removed.load(Ordering::Acquire)
+    }
+
+    #[inline]
+    pub(crate) fn mark_removed(&self) {
+        self.removed.store(true, Ordering::Release);
     }
 
     /// `[address, address + len)` cut to the buffer, as offsets in the copy.
@@ -5838,20 +5862,47 @@ fn buffers() -> std::sync::RwLockWriteGuard<'static, BTreeMap<(u64, usize), Entr
 
 /// How often [`BUFFERS`] was taken to be changed.
 static BUFFERS_CHANGED: AtomicU64 = AtomicU64::new(1);
+static BUFFERS_REMOVED: AtomicU64 = AtomicU64::new(1);
+
+/// Monotonic generation bumped only when a shadow buffer/window is removed or evicted.
+#[inline]
+pub(crate) fn buffers_removed() -> u64 {
+    BUFFERS_REMOVED.load(Ordering::Acquire)
+}
 
 /// Answers a thread remembers.
-const FOUND_MOST: usize = 1024;
+const FOUND_MOST: usize = 4096;
+const FOUND_SPANS: usize = 16;
 
 /// An ask (address, bytes), the count of changes it was answered at, and the
 /// answer.
 type Found = (u64, u64, u64, std::sync::Weak<Shadow>);
 
+struct FoundCache {
+    /// Non-overlapping safe sub-spans `(start, safe_end, changed, shadow)`
+    /// proven to have no inner registered buffer in `[start, safe_end)`.
+    /// Eliminates BTreeMap walks for tens of thousands of per-frame CBVs
+    /// at distinct offsets inside the same large graphics heaps.
+    spans: [Found; FOUND_SPANS],
+    span_next: usize,
+    exact: Vec<Found>,
+}
+
+impl FoundCache {
+    const fn new() -> Self {
+        Self {
+            spans: [const { (0, 0, 0, std::sync::Weak::new()) }; FOUND_SPANS],
+            span_next: 0,
+            exact: Vec::new(),
+        }
+    }
+}
+
 thread_local! {
-    /// The last answers of [`lookup`] out of [`BUFFERS`], by a hash of the
-    /// ask: the same buffers are asked about draw after draw, from five
-    /// threads, each time through the map's lock and a dozen of its nodes
-    /// (7 % of the recording threads' time, profile waits-1).
-    static FOUND: std::cell::RefCell<Vec<Found>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// The last answers of [`lookup`] out of [`BUFFERS`], by safe span and by
+    /// exact ask: the same buffers are asked about draw after draw, from six
+    /// threads, each time through the map's lock and a dozen of its nodes.
+    static FOUND: std::cell::RefCell<FoundCache> = const { std::cell::RefCell::new(FoundCache::new()) };
 }
 
 /// Whether [`FOUND`] is kept (`VICTORY_QUICK_FIND=0`: not).
@@ -5861,15 +5912,21 @@ fn quick_find() -> bool {
 
 fn found_at(address: u64, len: u64) -> usize {
     let h = (address ^ len.rotate_left(32)).wrapping_mul(0x9E37_79B9_7F4A_7C15);
-    (h >> 54) as usize % FOUND_MOST
+    (h >> 52) as usize % FOUND_MOST
 }
 
 /// What this thread remembers of an ask, if nothing changed since.
 fn found(address: u64, len: u64) -> Option<Arc<Shadow>> {
+    let end = address.checked_add(len.max(1))?;
     let changed = BUFFERS_CHANGED.load(Ordering::SeqCst);
     let shadow = FOUND.with(|f| {
         let f = f.borrow();
-        let (a, n, at, shadow) = f.get(found_at(address, len))?;
+        for (start, safe_end, at, shadow) in &f.spans {
+            if *at == changed && address >= *start && end <= *safe_end {
+                return shadow.upgrade();
+            }
+        }
+        let (a, n, at, shadow) = f.exact.get(found_at(address, len))?;
         ((*a, *n, *at) == (address, len, changed)).then(|| shadow.upgrade()).flatten()
     })?;
     // Whoever takes the map to let a copy go that nobody holds finds it held
@@ -5882,10 +5939,29 @@ fn found(address: u64, len: u64) -> Option<Arc<Shadow>> {
 fn remember(address: u64, len: u64, changed: u64, shadow: &Arc<Shadow>) {
     FOUND.with(|f| {
         let mut f = f.borrow_mut();
-        if f.is_empty() {
-            f.resize_with(FOUND_MOST, || (0, 0, 0, std::sync::Weak::new()));
+        if f.exact.is_empty() {
+            f.exact.resize_with(FOUND_MOST, || (0, 0, 0, std::sync::Weak::new()));
         }
-        f[found_at(address, len)] = (address, len, changed, Arc::downgrade(shadow));
+        f.exact[found_at(address, len)] = (address, len, changed, Arc::downgrade(shadow));
+    });
+}
+
+/// Remembers a safe non-overlapping sub-span `[start, safe_end)` that is
+/// guaranteed to resolve to `shadow` for every query contained in it while
+/// `BUFFERS_CHANGED == changed`.
+fn remember_span(start: u64, safe_end: u64, changed: u64, shadow: &Arc<Shadow>) {
+    FOUND.with(|f| {
+        let mut f = f.borrow_mut();
+        for slot in &mut f.spans {
+            if slot.0 == start && slot.1 == safe_end {
+                slot.2 = changed;
+                slot.3 = Arc::downgrade(shadow);
+                return;
+            }
+        }
+        let i = f.span_next;
+        f.span_next = (i + 1) & (FOUND_SPANS - 1);
+        f.spans[i] = (start, safe_end, changed, Arc::downgrade(shadow));
     });
 }
 
@@ -5906,7 +5982,12 @@ pub(crate) fn register(resource: usize, start: u64, len: u64) {
 
 /// The title released it; lists that still hold its copy keep it alive.
 pub(crate) fn unregister(resource: usize, start: u64) {
-    buffers().remove(&(start, resource));
+    if let Some(entry) = buffers().remove(&(start, resource)) {
+        if let Some(shadow) = entry.shadow {
+            shadow.mark_removed();
+        }
+        BUFFERS_REMOVED.fetch_add(1, Ordering::SeqCst);
+    }
 }
 
 /// The title buffer holding `address`, as (start, length), without making
@@ -5947,6 +6028,12 @@ pub(crate) fn in_place_let_go(at: u64, len: u64) -> u64 {
         }
     }
     let n = gone.len() as u64;
+    if n > 0 {
+        for shadow in &gone {
+            shadow.mark_removed();
+        }
+        BUFFERS_REMOVED.fetch_add(1, Ordering::SeqCst);
+    }
     for shadow in gone {
         crate::host::retire(shadow);
     }
@@ -6011,10 +6098,20 @@ fn lookup(address: u64, len: u64, any: bool) -> Option<Arc<Shadow>> {
         let map = buffers_read();
         match map.range(..=(address, usize::MAX)).rev().take(64).find(|(_, e)| e.end >= end) {
             // The copy is made already (nearly always).
-            Some((_, Entry { shadow: Some(shadow), .. })) => {
+            Some((&key, Entry { end: entry_end, shadow: Some(shadow) })) => {
                 if quick {
                     // (Nobody changes the map while this lock is held.)
-                    remember(address, len, BUFFERS_CHANGED.load(Ordering::SeqCst), shadow);
+                    let changed = BUFFERS_CHANGED.load(Ordering::SeqCst);
+                    let next_start = map
+                        .range((std::ops::Bound::Excluded(key), std::ops::Bound::Unbounded))
+                        .next()
+                        .map_or(u64::MAX, |(&(s, _), _)| s);
+                    let safe_end = (*entry_end).min(next_start);
+                    if safe_end > key.0 && address >= key.0 && end <= safe_end {
+                        remember_span(key.0, safe_end, changed, shadow);
+                    } else {
+                        remember(address, len, changed, shadow);
+                    }
                 }
                 return Some(shadow.clone());
             }
@@ -6590,11 +6687,21 @@ pub(crate) fn exact(address: u64, len: u64) -> Option<Arc<Shadow>> {
     // kept, it was a fifth of the list threads' time in CPU profiling.
     // Now only once the map has doubled since the last sweep.
     if map.len() >= EXACT_SWEEP_AT.load(Ordering::Relaxed).max(MANY) {
+        let before = map.len();
         // Held by the map alone (no list), its buffer by the copy alone (no
         // slot shows it), and not asked for lately.
         map.retain(|_, (shadow, used)| {
-            Arc::strong_count(shadow) > 1 || crate::host::references(&shadow.buffer) > 1 || used.load(Ordering::Relaxed) + LATELY > now
+            let keep = Arc::strong_count(shadow) > 1
+                || crate::host::references(&shadow.buffer) > 1
+                || used.load(Ordering::Relaxed) + LATELY > now;
+            if !keep {
+                shadow.mark_removed();
+            }
+            keep
         });
+        if map.len() < before {
+            BUFFERS_REMOVED.fetch_add(1, Ordering::SeqCst);
+        }
         EXACT_SWEEP_AT.store((map.len() * 2).max(MANY), Ordering::Relaxed);
     }
     // The host buffer is made without the lock (a driver call), and the

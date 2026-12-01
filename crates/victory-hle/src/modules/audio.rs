@@ -706,14 +706,29 @@ fn wake_decoder() {
                 .spawn(|| {
                     #[cfg(windows)]
                     {
+                        use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryA};
                         use windows_sys::Win32::System::Threading::{
                             GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_HIGHEST,
                         };
-                        // A 256-byte XMA block lasts 2.7 ms; keep decoding ahead of
-                        // thin-list and pipeline workers so high CPU load does not
-                        // starve the output ring into robotic/crackling audio.
-                        // SAFETY: GetCurrentThread is a pseudo-handle to this thread.
-                        unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST) };
+                        // Register the XMA decoder thread with Windows MMCSS ("Pro Audio")
+                        // in addition to THREAD_PRIORITY_HIGHEST so heavy frame/streaming
+                        // CPU bursts never starve the 2.7 ms XMA audio output ring.
+                        if std::env::var_os("VICTORY_AUDIO_PRIORITY").is_none_or(|v| v != "0") {
+                            // SAFETY: dynamic lookup of Windows built-in avrt.dll!AvSetMmThreadCharacteristicsW.
+                            unsafe {
+                                let avrt = LoadLibraryA(c"avrt.dll".as_ptr().cast());
+                                if !avrt.is_null() {
+                                    if let Some(f) = GetProcAddress(avrt, c"AvSetMmThreadCharacteristicsW".as_ptr().cast()) {
+                                        let set_mm: unsafe extern "system" fn(*const u16, *mut u32) -> *mut c_void =
+                                            std::mem::transmute(f);
+                                        let task: Vec<u16> = "Pro Audio\0".encode_utf16().collect();
+                                        let mut idx = 0u32;
+                                        let _ = set_mm(task.as_ptr(), &mut idx);
+                                    }
+                                }
+                                SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
+                            }
+                        }
                     }
                     loop {
                         xma().pump();

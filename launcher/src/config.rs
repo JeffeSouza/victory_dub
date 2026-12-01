@@ -10,7 +10,7 @@ pub const CUSTOM_EXE_DEFAULT: &str = r"C:\GTA\victory-amd-jeff\target\release\vi
 pub const RUNTIME_ROOT_DEFAULT: &str = r"D:\Games\GTA\AMD";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", default)]
 pub struct LauncherSettings {
     pub game_dir: String,
     pub quality: String,
@@ -21,11 +21,13 @@ pub struct LauncherSettings {
     pub window: String,
     pub overlay: String,
     pub mouse: String,
+    pub mouse_sens: String,
     pub prompts: String,
     pub shadows: String,
     pub lod_scale: String,
     pub small_cull: String,
     pub vehicle_lod_bias: String,
+    pub near_mode: String,
     pub lighting: String,
     pub performance: String,
     pub upscaler: String,
@@ -38,6 +40,7 @@ pub struct LauncherSettings {
     pub bvh_skip: String,
     pub section_256mb: String,
     pub anti_stutter: String,
+    pub gpu_profile: String,
     pub extra: String,
 }
 
@@ -46,23 +49,25 @@ impl Default for LauncherSettings {
         Self {
             game_dir: r"".to_string(),
             quality: "Low".to_string(),
-            resolution: "1080p".to_string(),
+            resolution: "936p".to_string(),
             console: "Series S".to_string(),
             frame_rate: "Locked 30".to_string(),
             ray_tracing: "Off".to_string(),
             window: "Borderless".to_string(),
             overlay: "On".to_string(),
             mouse: "On".to_string(),
+            mouse_sens: "3.0".to_string(),
             prompts: "PC Keys".to_string(),
-            shadows: "Default".to_string(),
+            shadows: "1024px (faster)".to_string(),
             lod_scale: "Default".to_string(),
-            small_cull: "Default".to_string(),
-            vehicle_lod_bias: "Default".to_string(),
+            small_cull: "2.0".to_string(),
+            vehicle_lod_bias: "0.5".to_string(),
+            near_mode: "Balanced".to_string(),
             lighting: "Balanced Bright".to_string(),
             performance: "Off".to_string(),
             upscaler: "FSR 3".to_string(),
-            upscale_quality: "Quality".to_string(),
-            frame_gen: "FSR 3 FG".to_string(),
+            upscale_quality: "Balanced".to_string(),
+            frame_gen: "Off".to_string(),
             precompile: "On".to_string(),
             skip_intro: "On".to_string(),
             ultrawide: "Off".to_string(),
@@ -70,6 +75,7 @@ impl Default for LauncherSettings {
             bvh_skip: "On".to_string(),
             section_256mb: "On".to_string(),
             anti_stutter: "On".to_string(),
+            gpu_profile: "Off".to_string(),
             extra: String::new(),
         }
     }
@@ -157,11 +163,13 @@ pub fn load_settings(root: &Path) -> LauncherSettings {
                     "Window" => s.window = v,
                     "Overlay" => s.overlay = v,
                     "Mouse" => s.mouse = v,
+                    "MouseSens" => s.mouse_sens = v,
                     "Prompts" => s.prompts = v,
                     "Shadows" => s.shadows = v,
                     "LodScale" => s.lod_scale = v,
                     "SmallCull" => s.small_cull = v,
                     "VehicleLodBias" => s.vehicle_lod_bias = v,
+                    "NearMode" => s.near_mode = v,
                     "Lighting" => s.lighting = v,
                     "Performance" => s.performance = v,
                     "Upscaler" => s.upscaler = strip_paren_hint(&v),
@@ -174,6 +182,7 @@ pub fn load_settings(root: &Path) -> LauncherSettings {
                     "BvhSkip" => s.bvh_skip = v,
                     "Section256MB" => s.section_256mb = v,
                     "AntiStutter" => s.anti_stutter = v,
+                    "GpuProfile" => s.gpu_profile = v,
                     "Extra" => s.extra = v,
                     _ => {}
                 }
@@ -220,11 +229,13 @@ pub fn save_settings(root: &Path, s: &LauncherSettings) -> Result<(), String> {
         format!("Window={}", s.window),
         format!("Overlay={}", s.overlay),
         format!("Mouse={}", s.mouse),
+        format!("MouseSens={}", s.mouse_sens),
         format!("Prompts={}", s.prompts),
         format!("Shadows={}", s.shadows),
         format!("LodScale={}", s.lod_scale),
         format!("SmallCull={}", s.small_cull),
         format!("VehicleLodBias={}", s.vehicle_lod_bias),
+        format!("NearMode={}", s.near_mode),
         format!("Lighting={}", s.lighting),
         format!("Performance={}", s.performance),
         format!("Upscaler={}", s.upscaler),
@@ -237,6 +248,7 @@ pub fn save_settings(root: &Path, s: &LauncherSettings) -> Result<(), String> {
         format!("BvhSkip={}", s.bvh_skip),
         format!("Section256MB={}", s.section_256mb),
         format!("AntiStutter={}", s.anti_stutter),
+        format!("GpuProfile={}", s.gpu_profile),
         format!("Extra={}", s.extra.trim()),
     ];
     let body = lines.join("\r\n") + "\r\n";
@@ -247,23 +259,25 @@ pub fn recommended_rx6600_preset(current_game_dir: &str) -> LauncherSettings {
     LauncherSettings {
         game_dir: current_game_dir.to_string(),
         quality: "Low".to_string(),
-        resolution: "1080p".to_string(),
+        resolution: "936p".to_string(),
         console: "Series S".to_string(),
         frame_rate: "Locked 30".to_string(),
         ray_tracing: "Off".to_string(),
         window: "Borderless".to_string(),
         overlay: "On".to_string(),
         mouse: "On".to_string(),
+        mouse_sens: "3.0".to_string(),
         prompts: "PC Keys".to_string(),
-        shadows: "Default".to_string(),
+        shadows: "1024px (faster)".to_string(),
         lod_scale: "Default".to_string(),
-        small_cull: "Default".to_string(),
-        vehicle_lod_bias: "Default".to_string(),
+        small_cull: "2.0".to_string(),
+        vehicle_lod_bias: "0.5".to_string(),
+        near_mode: "Balanced".to_string(),
         lighting: "Balanced Bright".to_string(),
         performance: "Off".to_string(),
         upscaler: "FSR 3".to_string(),
         upscale_quality: "Balanced".to_string(),
-        frame_gen: "FSR 3 FG".to_string(),
+        frame_gen: "Off".to_string(),
         precompile: "On".to_string(),
         skip_intro: "On".to_string(),
         ultrawide: "Off".to_string(),
@@ -271,6 +285,7 @@ pub fn recommended_rx6600_preset(current_game_dir: &str) -> LauncherSettings {
         bvh_skip: "On".to_string(),
         section_256mb: "On".to_string(),
         anti_stutter: "On".to_string(),
+        gpu_profile: "Off".to_string(),
         extra: String::new(),
     }
 }
@@ -363,14 +378,22 @@ pub fn build_tier_plan(root: &Path, hw: &HardwareInfo, s: &LauncherSettings) -> 
         ("VICTORY_HELPER_PRIORITY", "1"),
         ("VICTORY_PROCESS_PRIORITY", "normal"),
         ("VICTORY_SUBMIT_FRAMES", "2"),
+        ("VICTORY_SUBMIT_DEPTH", "128"),
         ("VICTORY_CARD_STEPS", "2"),
         ("VICTORY_PLACED_ORDER", "1"),
         ("VICTORY_FETCH_CHECK", "1"),
         ("VICTORY_TEXTURE_NO_WAIT", "1"),
-        ("VICTORY_TEXTURE_LOOK_MS", "350"),
+        ("VICTORY_TEXTURE_LOOK_MS", "1000"),
+        ("VICTORY_TEXTURE_STAGE_MS", "12"),
+        ("VICTORY_TEXTURE_HASH_RARE", "1"),
+        ("VICTORY_NULL_COPIED", "1"),
         ("VICTORY_RELAY", "2"),
         ("VICTORY_WIDE_BACK", "1"),
-        ("VICTORY_WIDE_SPIN", "0"),
+        ("VICTORY_WIDE_SPIN", "100"),
+        ("VICTORY_RAW_MOVE_AMD", "1"),
+        ("VICTORY_TEXBACK_ASYNC", "1"),
+        ("VICTORY_LIST_VIEWS_FRAME", "1"),
+        ("VICTORY_SHARE_TABLES", "0"),
         ("VICTORY_CARD_REHASH_RUNS", "1"),
         ("VICTORY_JOIN_COPIES", "1"),
         ("VICTORY_JOIN_BARRIERS", "1"),
@@ -433,6 +456,7 @@ pub fn build_tier_plan(root: &Path, hw: &HardwareInfo, s: &LauncherSettings) -> 
         ("VICTORY_POOL_SMALL", "1"),
         ("VICTORY_WIDE_MERGE", "1"),
         ("VICTORY_PORT_CBV", "1"),
+        ("VICTORY_PORT_CBV_SHADOW", "2"),
         ("VICTORY_FSR_4K", "performance"),
         ("VICTORY_FILL_TITLE", "2"),
         ("MIMALLOC_PURGE_DELAY", "0"),
@@ -447,6 +471,11 @@ pub fn build_tier_plan(root: &Path, hw: &HardwareInfo, s: &LauncherSettings) -> 
     // Lighting preset
     if s.lighting == "Stock" {
         env.insert("VICTORY_AMBIENT".into(), "1.0".into());
+    } else if s.lighting == "Bright Night" {
+        env.insert("VICTORY_AMBIENT".into(), "1.6".into());
+        env.insert("VICTORY_AMBIENT_AIR".into(), "0.85".into());
+        env.insert("VICTORY_AMBIENT_REFLECT".into(), "1.0".into());
+        env.insert("VICTORY_AMBIENT_SHADE".into(), "0.95,0.75".into());
     } else {
         env.insert("VICTORY_AMBIENT".into(), "1.25".into());
         env.insert("VICTORY_AMBIENT_AIR".into(), "0.6".into());
@@ -515,9 +544,9 @@ pub fn build_tier_plan(root: &Path, hw: &HardwareInfo, s: &LauncherSettings) -> 
         env.insert("VICTORY_WINDOW_BUDGET_MB".into(), "512".into());
     }
 
-    env.insert("VICTORY_LIST_IDLE_MOST".into(), "192".into());
+    env.insert("VICTORY_LIST_IDLE_MOST".into(), "384".into());
     env.insert("VICTORY_LIST_IDLE_TRIM_S".into(), "30".into());
-    env.insert("VICTORY_LATE_WAIT_LISTS".into(), "256".into());
+    env.insert("VICTORY_LATE_WAIT_LISTS".into(), "384".into());
     env.insert("VICTORY_SNAPSHOT_POOL".into(), "24".into());
     env.insert("VICTORY_STAGING_MAX_MB".into(), "96".into());
     env.insert("VICTORY_STAGING_IDLE_MS".into(), "1000".into());
@@ -685,8 +714,11 @@ pub fn build_tier_plan(root: &Path, hw: &HardwareInfo, s: &LauncherSettings) -> 
     if s.anti_stutter != "Off" {
         env.insert("VICTORY_DSTORAGE_PRIORITY".into(), "-1".into());
         if hw.ram_gb >= 24 {
-            env.insert("VICTORY_KEEP_RAM_GB".into(), "18".into());
+            env.insert("VICTORY_KEEP_RAM_GB".into(), "12".into());
         }
+    }
+    if s.gpu_profile == "On" {
+        env.insert("VICTORY_CARD_SPANS".into(), "1".into());
     }
     env.insert(
         "VICTORY_WINDOW_MODE".into(),
@@ -694,6 +726,10 @@ pub fn build_tier_plan(root: &Path, hw: &HardwareInfo, s: &LauncherSettings) -> 
     );
     if s.mouse == "Off" {
         env.insert("VICTORY_KBM_PC".into(), "0".into());
+    } else if let Ok(ms) = s.mouse_sens.trim().parse::<f32>() {
+        if ms.is_finite() && ms > 0.0 {
+            env.insert("VICTORY_MOUSE_SENS".into(), s.mouse_sens.trim().to_string());
+        }
     }
     if s.overlay == "Off" {
         env.insert("VICTORY_PANEL".into(), "0".into());
@@ -717,6 +753,44 @@ pub fn build_tier_plan(root: &Path, hw: &HardwareInfo, s: &LauncherSettings) -> 
     }
     if let Some(vl) = match_prefix_value(&s.vehicle_lod_bias, &["0.5", "1.0"]) {
         env.insert("VICTORY_VEHICLE_LOD_BIAS".into(), vl.into());
+    }
+
+    // Selective Near Culling & Shadow Budget (Dark3581/VIctory-Near, byte-verified build 1.0.2.1)
+    match s.near_mode.as_str() {
+        "Smart" => {
+            env.insert("VICTORY_NEAR_LAMPS".into(), "4".into());
+            env.insert("VICTORY_NEAR_SUN".into(), "100".into());
+            env.insert("VICTORY_NEAR_BEHIND".into(), "1".into());
+            env.insert("VICTORY_NEAR_FAST".into(), "1".into());
+            env.insert("VICTORY_NEAR_AHEAD".into(), "1".into());
+        }
+        "Balanced" => {
+            env.insert("VICTORY_NEAR_LAMPS".into(), "4".into());
+            env.insert("VICTORY_NEAR_SUN".into(), "100".into());
+            env.insert("VICTORY_NEAR_BEHIND".into(), "1".into());
+            env.insert("VICTORY_NEAR_FAST".into(), "1".into());
+            env.insert("VICTORY_NEAR_AHEAD".into(), "1".into());
+            env.insert("VICTORY_NEAR_CAP".into(), "300".into());
+            env.insert("VICTORY_NEAR_WATER".into(), "500".into());
+            env.insert("VICTORY_NEAR_ROADS".into(), "0.7".into());
+            env.insert("VICTORY_NEAR_DISTANCE".into(), "0.5".into());
+            env.insert("VICTORY_NEAR_FAR".into(), "0.05".into());
+            env.remove("VICTORY_LOD_SCALE");
+        }
+        "Aggressive" => {
+            env.insert("VICTORY_NEAR_LAMPS".into(), "4".into());
+            env.insert("VICTORY_NEAR_SUN".into(), "100".into());
+            env.insert("VICTORY_NEAR_BEHIND".into(), "1".into());
+            env.insert("VICTORY_NEAR_FAST".into(), "1".into());
+            env.insert("VICTORY_NEAR_AHEAD".into(), "1".into());
+            env.insert("VICTORY_NEAR_CAP".into(), "150".into());
+            env.insert("VICTORY_NEAR_WATER".into(), "200".into());
+            env.insert("VICTORY_NEAR_ROADS".into(), "0.6".into());
+            env.insert("VICTORY_NEAR_DISTANCE".into(), "0.3".into());
+            env.insert("VICTORY_NEAR_FAR".into(), "0.02".into());
+            env.remove("VICTORY_LOD_SCALE");
+        }
+        _ => {}
     }
 
     // Performance mode
@@ -767,6 +841,9 @@ pub fn build_tier_plan(root: &Path, hw: &HardwareInfo, s: &LauncherSettings) -> 
     ];
     if fg != "Off" {
         parts.push(fg.clone());
+    }
+    if s.near_mode != "Off" {
+        parts.push(format!("Near {}", s.near_mode));
     }
     if s.prompts == "PC Keys" {
         parts.push("PC Keys".to_string());

@@ -223,11 +223,27 @@
             <div class="setting-row">
               <div>
                 <div class="setting-name">Mouse e Teclado (PC Controls)</div>
-                <div class="setting-help">Habilita controle nativo por WASD + mouse (<span class="mono">VICTORY_KBM_PC=1</span>). F2 ou ~ alterna captura do mouse.</div>
+                <div class="setting-help">Habilita controle nativo por WASD + mouse (<span class="mono">VICTORY_KBM_PC=1</span>). F2 ou ~ alterna captura; F4 ressincroniza modo a pé/veículo.</div>
               </div>
               <div class="seg-group" data-setting="mouse">
                 <button class="seg-btn" data-val="On">On</button>
                 <button class="seg-btn" data-val="Off">Off</button>
+              </div>
+            </div>
+
+            <div class="divider"></div>
+
+            <div class="setting-row">
+              <div>
+                <div class="setting-name">Sensibilidade do Mouse (<span class="mono">VICTORY_MOUSE_SENS</span>)</div>
+                <div class="setting-help">Aumente para <strong>3.0x</strong> ou <strong>4.0x</strong> para virar a câmera rápido e responsivo sem atraso em 25–30 FPS.</div>
+              </div>
+              <div class="seg-group" data-setting="mouseSens">
+                <button class="seg-btn" data-val="1.5">1.5x</button>
+                <button class="seg-btn" data-val="2.0">2.0x</button>
+                <button class="seg-btn" data-val="3.0">3.0x</button>
+                <button class="seg-btn" data-val="4.0">4.0x</button>
+                <button class="seg-btn" data-val="5.0">5.0x</button>
               </div>
             </div>
 
@@ -378,7 +394,7 @@
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z"/></svg>
                     <span>Usar preset recomendado</span>
                   </button>
-                  <div class="perf-cta-hint">Low (1024px) · Series S · 1080p · FSR 3 Balanced + FSR 3 FG · PC Keys · 256MB + BVH Skip</div>
+                  <div class="perf-cta-hint">Low (1024px) · 936p · FSR 3 Balanced · FG Off (zero input lag) · Near Balanced · 1024px Sombras · Mouse 3.0x</div>
                 </div>
               </div>
 
@@ -549,6 +565,27 @@
               </div>
 
               <div class="glass-card settings-card">
+                <div class="card-kicker">Otimização de Alcance &amp; Sombras (Wave 1 · Near Culling)</div>
+
+                <div class="setting-row">
+                  <div>
+                    <div class="setting-name">Modo Near Culling (<span class="mono">VICTORY_NEAR_*</span>)</div>
+                    <div class="setting-help">
+                      <strong>Smart</strong>: corta lâmpadas com sombra (12→4), sombra do sol a 100 m e objetos atrás da câmera (zero perda visual na frente).
+                      <strong>Balanced</strong>: + limite 300 m / água 500 m / LOD 0.5 (forte ganho de FPS na cidade).
+                      <strong>Aggressive</strong>: limite 150 m / água 200 m / LOD 0.3 (FPS máximo sem FG).
+                    </div>
+                  </div>
+                  <div class="seg-group" data-setting="nearMode">
+                    <button class="seg-btn" data-val="Off">Off</button>
+                    <button class="seg-btn" data-val="Smart">Smart</button>
+                    <button class="seg-btn" data-val="Balanced">Balanced</button>
+                    <button class="seg-btn" data-val="Aggressive">Aggressive</button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="glass-card settings-card">
                 <div class="card-kicker">Switches de Engine (Build 1.0.2.1 · PR #3817)</div>
 
                 <div class="setting-row">
@@ -632,11 +669,12 @@
                 <div class="setting-row">
                   <div>
                     <div class="setting-name">Perfil de Iluminação</div>
-                    <div class="setting-help"><strong>Balanced Bright (Jeff)</strong> aplica <span class="mono">AMBIENT=1.25 / AIR=0.6 / SHADE=0.7,0.5</span> para eliminar sombras pretas sem estourar o céu.</div>
+                    <div class="setting-help"><strong>Balanced Bright</strong> elimina sombras pretas de dia; <strong>Noite Visível (Bright+)</strong> clareia ruas e carros à noite (<span class="mono">AMBIENT=1.6</span>).</div>
                   </div>
                   <div class="seg-group" data-setting="lighting">
-                    <button class="seg-btn" data-val="Balanced Bright">Balanced Bright (Jeff)</button>
-                    <button class="seg-btn" data-val="Stock">Stock (Padrão)</button>
+                    <button class="seg-btn" data-val="Balanced Bright">Balanced Bright</button>
+                    <button class="seg-btn" data-val="Bright Night">Noite Visível+</button>
+                    <button class="seg-btn" data-val="Stock">Stock</button>
                   </div>
                 </div>
 
@@ -732,11 +770,24 @@
                 <div class="setting-row">
                   <div>
                     <div class="setting-name">Anti-Stutter Streaming (<span class="mono">KEEP_RAM + DSTORAGE_PRIORITY</span>)</div>
-                    <div class="setting-help">Mantém o working set em RAM física (18 GB em PCs de 32 GB) e abaixa a prioridade dos workers do DirectStorage (<span class="mono">-1</span>) durante streaming.</div>
+                    <div class="setting-help">Mantém 12 GB em RAM física (sem pressionar 32 GB) e abaixa prioridade do DirectStorage (<span class="mono">-1</span>) durante streaming.</div>
                   </div>
                   <div class="seg-group" data-setting="antiStutter">
                     <button class="seg-btn" data-val="On">On</button>
                     <button class="seg-btn" data-val="Off">Off</button>
+                  </div>
+                </div>
+
+                <div class="divider"></div>
+
+                <div class="setting-row">
+                  <div>
+                    <div class="setting-name">GPU Timestamps Profiling (<span class="mono">VICTORY_CARD_SPANS</span>)</div>
+                    <div class="setting-help">Mede tempo real da RX 6600 no log para nossa pesquisa Wave 2 de otimização de shaders e barreiras D3D12.</div>
+                  </div>
+                  <div class="seg-group" data-setting="gpuProfile">
+                    <button class="seg-btn" data-val="Off">Off</button>
+                    <button class="seg-btn" data-val="On">On</button>
                   </div>
                 </div>
 
@@ -784,9 +835,11 @@
                 <div class="divider"></div>
                 <ul class="notes-list">
                   <li>Baseado no <strong>VIctory AMD (v2026.11.30.8)</strong> compilado nativamente com <span class="mono">-C target-cpu=native</span> para i5-12600K.</li>
+                  <li><strong>Wave 1 (RDNA2 Performance Rewrite)</strong>: portado <span class="mono">VIctory-AMD-4K</span> (cache lock-free <span class="mono">ListViews</span> 65k slots, <span class="mono">RAW_MOVE_AMD=1</span>, <span class="mono">NULL_COPIED=1</span>, <span class="mono">PORT_CBV_SHADOW=2</span> com bitmap de páginas 64 KB, <span class="mono">TEXBACK_ASYNC=1</span> + pool de readback, eviction sem trava global e LTO fat).</li>
+                  <li><strong>Wave 1 (Near Culling &amp; Estabilidade)</strong>: portado <span class="mono">VIctory-Near</span> (<span class="mono">VICTORY_NEAR_*</span>: 4 lâmpadas, sombra do sol 100 m, culling atrás da câmera/alcance/água), proteção anti-watchdog 30 s, áudio XMA via <strong>Windows MMCSS Pro Audio</strong> e tecla <span class="mono">F4</span> para ressincronizar controles.</li>
                   <li>Portado <strong>PC Keyboard &amp; Mouse Button Prompts</strong> (<span class="mono">VICTORY_PROMPTS=keys</span>) via Scaleform GFx in-memory hook.</li>
                   <li>Portado <strong>PR #72 (VIctory-NVIDIA Shader &amp; Texture Fixes)</strong>: <span class="mono">evalCentroid</span>, clamp de <span class="mono">MipLODBias</span> D3D12, layout de alias copies, <span class="mono">VICTORY_NEUTRAL_ALL_KINDS</span>, 3D packed Z offsets e cube-array.</li>
-                  <li>Portado <strong>Issue #48 + #58</strong>: seções de 256 MB (<span class="mono">VICTORY_SECTION_MB=256</span>), <span class="mono">VICTORY_BVH_SKIP=1</span>, <span class="mono">VICTORY_KEEP_RAM_GB=18</span> e <span class="mono">VICTORY_DSTORAGE_PRIORITY=-1</span>.</li>
+                  <li>Portado <strong>Issue #48 + #58</strong>: seções de 256 MB (<span class="mono">VICTORY_SECTION_MB=256</span>), <span class="mono">VICTORY_BVH_SKIP=1</span>, <span class="mono">VICTORY_KEEP_RAM_GB=12</span> e <span class="mono">VICTORY_DSTORAGE_PRIORITY=-1</span>.</li>
                   <li>Portado <strong>Engine Graphics Switches</strong> (PR #3817): sombras, LOD de mundo, culling de objetos pequenos e LOD de veículos.</li>
                   <li>Calibrado para <strong>RX 6600 8 GB + 32 GB RAM</strong>: <span class="mono">POOL_SMALL=1</span>, <span class="mono">WINDOW_TAILS=1</span>, <span class="mono">TEXTURE_MAX=1024</span>, <span class="mono">PIPELINE_WAIT_MS=32</span>.</li>
                   <li><strong>Proteção automática AMD HKIDs</strong>: limpa entradas órfãs de <span class="mono">HKCU\Software\AMD\HKIDs</span> para o Snipping Tool nunca travar.</li>

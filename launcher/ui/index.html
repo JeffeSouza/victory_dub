@@ -378,7 +378,7 @@
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z"/></svg>
                     <span>Usar preset recomendado</span>
                   </button>
-                  <div class="perf-cta-hint">Low (1024px) · Series S · 1080p · FSR 3 Performance + FSR 3 FG · PC Keys</div>
+                  <div class="perf-cta-hint">Low (1024px) · Series S · 1080p · FSR 3 Quality + FSR 3 FG · PC Keys · 256MB + BVH Skip</div>
                 </div>
               </div>
 
@@ -703,6 +703,45 @@
 
                 <div class="divider"></div>
 
+                <div class="setting-row">
+                  <div>
+                    <div class="setting-name">Pular BVH com Ray Tracing Off (<span class="mono">VICTORY_BVH_SKIP</span>)</div>
+                    <div class="setting-help">Evita gravar ~2.500 dispatches inúteis de BVH por frame quando Ray Tracing está desligado (desativa sozinho se RT ligar).</div>
+                  </div>
+                  <div class="seg-group" data-setting="bvhSkip">
+                    <button class="seg-btn" data-val="On">On</button>
+                    <button class="seg-btn" data-val="Off">Off</button>
+                  </div>
+                </div>
+
+                <div class="divider"></div>
+
+                <div class="setting-row">
+                  <div>
+                    <div class="setting-name">Seções de Memória 256 MB (<span class="mono">VICTORY_SECTION_MB=256</span>)</div>
+                    <div class="setting-help">Divide o pool físico em seções de 256 MB (Issue #48 / ReVIctory #3), evitando quedas repentinas de FPS por remaps no kernel Windows.</div>
+                  </div>
+                  <div class="seg-group" data-setting="section256mb">
+                    <button class="seg-btn" data-val="On">On</button>
+                    <button class="seg-btn" data-val="Off">Off</button>
+                  </div>
+                </div>
+
+                <div class="divider"></div>
+
+                <div class="setting-row">
+                  <div>
+                    <div class="setting-name">Anti-Stutter Streaming (<span class="mono">KEEP_RAM + DSTORAGE_PRIORITY</span>)</div>
+                    <div class="setting-help">Mantém o working set em RAM física (18 GB em PCs de 32 GB) e abaixa a prioridade dos workers do DirectStorage (<span class="mono">-1</span>) durante streaming.</div>
+                  </div>
+                  <div class="seg-group" data-setting="antiStutter">
+                    <button class="seg-btn" data-val="On">On</button>
+                    <button class="seg-btn" data-val="Off">Off</button>
+                  </div>
+                </div>
+
+                <div class="divider"></div>
+
                 <div class="setting-col">
                   <div class="setting-name">Pasta do Jogo (<span class="mono">game_scarlett_master.exe</span>)</div>
                   <div class="input-row">
@@ -746,6 +785,8 @@
                 <ul class="notes-list">
                   <li>Baseado no <strong>VIctory AMD (v2026.11.30.8)</strong> compilado nativamente com <span class="mono">-C target-cpu=native</span> para i5-12600K.</li>
                   <li>Portado <strong>PC Keyboard &amp; Mouse Button Prompts</strong> (<span class="mono">VICTORY_PROMPTS=keys</span>) via Scaleform GFx in-memory hook.</li>
+                  <li>Portado <strong>PR #72 (VIctory-NVIDIA Shader &amp; Texture Fixes)</strong>: <span class="mono">evalCentroid</span>, clamp de <span class="mono">MipLODBias</span> D3D12, layout de alias copies, <span class="mono">VICTORY_NEUTRAL_ALL_KINDS</span>, 3D packed Z offsets e cube-array.</li>
+                  <li>Portado <strong>Issue #48 + #58</strong>: seções de 256 MB (<span class="mono">VICTORY_SECTION_MB=256</span>), <span class="mono">VICTORY_BVH_SKIP=1</span>, <span class="mono">VICTORY_KEEP_RAM_GB=18</span> e <span class="mono">VICTORY_DSTORAGE_PRIORITY=-1</span>.</li>
                   <li>Portado <strong>Engine Graphics Switches</strong> (PR #3817): sombras, LOD de mundo, culling de objetos pequenos e LOD de veículos.</li>
                   <li>Calibrado para <strong>RX 6600 8 GB + 32 GB RAM</strong>: <span class="mono">POOL_SMALL=1</span>, <span class="mono">WINDOW_TAILS=1</span>, <span class="mono">TEXTURE_MAX=1024</span>, <span class="mono">PIPELINE_WAIT_MS=32</span>.</li>
                   <li><strong>Proteção automática AMD HKIDs</strong>: limpa entradas órfãs de <span class="mono">HKCU\Software\AMD\HKIDs</span> para o Snipping Tool nunca travar.</li>

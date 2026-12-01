@@ -35,6 +35,9 @@ pub struct LauncherSettings {
     pub skip_intro: String,
     pub ultrawide: String,
     pub binary: String,
+    pub bvh_skip: String,
+    pub section_256mb: String,
+    pub anti_stutter: String,
     pub extra: String,
 }
 
@@ -58,12 +61,15 @@ impl Default for LauncherSettings {
             lighting: "Balanced Bright".to_string(),
             performance: "Off".to_string(),
             upscaler: "FSR 3".to_string(),
-            upscale_quality: "Performance".to_string(),
+            upscale_quality: "Quality".to_string(),
             frame_gen: "FSR 3 FG".to_string(),
             precompile: "On".to_string(),
             skip_intro: "On".to_string(),
             ultrawide: "Off".to_string(),
             binary: "Custom Native".to_string(),
+            bvh_skip: "On".to_string(),
+            section_256mb: "On".to_string(),
+            anti_stutter: "On".to_string(),
             extra: String::new(),
         }
     }
@@ -165,6 +171,9 @@ pub fn load_settings(root: &Path) -> LauncherSettings {
                     "SkipIntro" => s.skip_intro = v,
                     "Ultrawide" => s.ultrawide = v,
                     "Binary" => s.binary = v,
+                    "BvhSkip" => s.bvh_skip = v,
+                    "Section256MB" => s.section_256mb = v,
+                    "AntiStutter" => s.anti_stutter = v,
                     "Extra" => s.extra = v,
                     _ => {}
                 }
@@ -225,6 +234,9 @@ pub fn save_settings(root: &Path, s: &LauncherSettings) -> Result<(), String> {
         format!("SkipIntro={}", s.skip_intro),
         format!("Ultrawide={}", s.ultrawide),
         format!("Binary={}", s.binary),
+        format!("BvhSkip={}", s.bvh_skip),
+        format!("Section256MB={}", s.section_256mb),
+        format!("AntiStutter={}", s.anti_stutter),
         format!("Extra={}", s.extra.trim()),
     ];
     let body = lines.join("\r\n") + "\r\n";
@@ -250,12 +262,15 @@ pub fn recommended_rx6600_preset(current_game_dir: &str) -> LauncherSettings {
         lighting: "Balanced Bright".to_string(),
         performance: "Off".to_string(),
         upscaler: "FSR 3".to_string(),
-        upscale_quality: "Performance".to_string(),
+        upscale_quality: "Quality".to_string(),
         frame_gen: "FSR 3 FG".to_string(),
         precompile: "On".to_string(),
         skip_intro: "On".to_string(),
         ultrawide: "Off".to_string(),
         binary: "Custom Native".to_string(),
+        bvh_skip: "On".to_string(),
+        section_256mb: "On".to_string(),
+        anti_stutter: "On".to_string(),
         extra: String::new(),
     }
 }
@@ -661,6 +676,17 @@ pub fn build_tier_plan(root: &Path, hw: &HardwareInfo, s: &LauncherSettings) -> 
 
     if s.ray_tracing == "Software" {
         env.insert("VICTORY_BVH_BUILDER".into(), "1".into());
+    } else if s.bvh_skip != "Off" {
+        env.insert("VICTORY_BVH_SKIP".into(), "1".into());
+    }
+    if s.section_256mb != "Off" {
+        env.insert("VICTORY_SECTION_MB".into(), "256".into());
+    }
+    if s.anti_stutter != "Off" {
+        env.insert("VICTORY_DSTORAGE_PRIORITY".into(), "-1".into());
+        if hw.ram_gb >= 24 {
+            env.insert("VICTORY_KEEP_RAM_GB".into(), "18".into());
+        }
     }
     env.insert(
         "VICTORY_WINDOW_MODE".into(),

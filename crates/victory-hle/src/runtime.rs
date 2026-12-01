@@ -269,6 +269,45 @@ pub fn use_console_timers() {
         timeBeginPeriod(1);
     }
     ahead_of_other_programs();
+    keep_working_set_ram();
+}
+
+/// `VICTORY_KEEP_RAM_GB=<n>` (off when unset or 0): asks Windows to keep at
+/// least `<n>` GiB of the process working set resident in physical RAM,
+/// avoiding page-file stalls on 32 GB+ PCs during heavy world streaming.
+#[cfg(windows)]
+fn keep_working_set_ram() {
+    use windows_sys::Win32::System::Memory::{
+        QUOTA_LIMITS_HARDWS_MAX_DISABLE, QUOTA_LIMITS_HARDWS_MIN_ENABLE, SetProcessWorkingSetSizeEx,
+    };
+    use windows_sys::Win32::System::Threading::GetCurrentProcess;
+
+    let gb: usize = std::env::var("VICTORY_KEEP_RAM_GB")
+        .ok()
+        .and_then(|v| v.trim().parse().ok())
+        .unwrap_or(0);
+    if gb == 0 {
+        return;
+    }
+    let min_bytes = gb.saturating_mul(1024 * 1024 * 1024);
+    let max_bytes = min_bytes.saturating_add(8 * 1024 * 1024 * 1024);
+    // SAFETY: valid pseudo-handle from GetCurrentProcess and valid byte limits.
+    let hard = unsafe {
+        SetProcessWorkingSetSizeEx(
+            GetCurrentProcess(),
+            min_bytes,
+            max_bytes,
+            QUOTA_LIMITS_HARDWS_MIN_ENABLE | QUOTA_LIMITS_HARDWS_MAX_DISABLE,
+        )
+    } != 0;
+    if hard {
+        tracing::info!(gb, "working set minimum locked in RAM (VICTORY_KEEP_RAM_GB)");
+        return;
+    }
+    // Fallback to soft minimum when the user token lacks SE_INC_WORKING_SET_NAME.
+    // SAFETY: same as above with soft flags.
+    let soft = unsafe { SetProcessWorkingSetSizeEx(GetCurrentProcess(), min_bytes, max_bytes, 0) } != 0;
+    tracing::info!(gb, soft, "working set minimum requested (soft fallback, VICTORY_KEEP_RAM_GB)");
 }
 
 /// The title's streaming thread runs below normal priority (on the console

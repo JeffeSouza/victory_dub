@@ -775,8 +775,32 @@ pub(crate) mod stream_log {
     }
 }
 
+/// `VICTORY_DSTORAGE_PRIORITY` (-2 lowest, -1 below normal, 0 normal; unset/0 = unchanged):
+/// lowers DirectStorage worker thread priority so render/title threads keep P-cores during streaming.
+fn apply_worker_priority() {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::System::Threading::{GetCurrentThread, SetThreadPriority};
+        static PRIO: OnceLock<i32> = OnceLock::new();
+        let prio = *PRIO.get_or_init(|| {
+            std::env::var("VICTORY_DSTORAGE_PRIORITY")
+                .ok()
+                .and_then(|v| v.trim().parse::<i32>().ok())
+                .map(|v| v.clamp(-2, 2))
+                .unwrap_or(0)
+        });
+        if prio != 0 {
+            // SAFETY: GetCurrentThread returns the current thread pseudo-handle.
+            unsafe {
+                SetThreadPriority(GetCurrentThread(), prio);
+            }
+        }
+    }
+}
+
 /// A worker: runs the next read of the most deserving queue.
 fn work(scheduler: &'static Scheduler) {
+    apply_worker_priority();
     let mut lanes = scheduler.lock();
     loop {
         let Some(job) = lanes.start() else {

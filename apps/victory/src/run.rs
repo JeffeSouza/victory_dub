@@ -326,6 +326,17 @@ pub fn run(
             victory_hle::rehydrate_prep::DLL
         );
     }
+    // `VICTORY_BVH_SKIP=1`: skip BVH command-list recording calls when RT is off.
+    let bvh_skipped = image.wrap_imports(
+        victory_hle::bvh_skip::DLL,
+        &victory_hle::bvh_skip::wrap,
+    )?;
+    if bvh_skipped > 0 {
+        println!(
+            "bvh-skip       {bvh_skipped} recording calls of {} stubbed (RT off)",
+            victory_hle::bvh_skip::DLL
+        );
+    }
     if execute {
         let size = image.info().size_of_image as usize;
         // SAFETY: the image stays mapped, and nothing of it has run yet.

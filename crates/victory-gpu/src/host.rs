@@ -5684,6 +5684,12 @@ impl Host {
                         let mut seen = Vec::new();
                         let mut uavs = Vec::new();
                         for r in plan.ranges.iter().filter(|r| r.compared) {
+                            if r.shadow.buffer.GetDesc().Flags.0
+                                & D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS.0
+                                == 0
+                            {
+                                continue;
+                            }
                             let raw = r.shadow.buffer.as_raw() as usize;
                             if !seen.contains(&raw) {
                                 seen.push(raw);

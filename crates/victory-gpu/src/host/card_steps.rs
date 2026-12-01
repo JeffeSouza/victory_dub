@@ -858,6 +858,9 @@ fn record(
             if crate::host::rec::scoped_barriers() && !sources.is_empty() {
                 let uavs: Vec<D3D12_RESOURCE_BARRIER> = sources
                     .iter()
+                    .filter(|b| {
+                        b.GetDesc().Flags.0 & D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS.0 != 0
+                    })
                     .map(|b| D3D12_RESOURCE_BARRIER {
                         Type: D3D12_RESOURCE_BARRIER_TYPE_UAV,
                         Flags: D3D12_RESOURCE_BARRIER_FLAG_NONE,
@@ -868,11 +871,13 @@ fn record(
                         },
                     })
                     .collect();
-                list.ResourceBarrier(&uavs);
-                for u in uavs {
-                    drop(std::mem::ManuallyDrop::into_inner(
-                        std::mem::ManuallyDrop::into_inner(u.Anonymous.UAV).pResource,
-                    ));
+                if !uavs.is_empty() {
+                    list.ResourceBarrier(&uavs);
+                    for u in uavs {
+                        drop(std::mem::ManuallyDrop::into_inner(
+                            std::mem::ManuallyDrop::into_inner(u.Anonymous.UAV).pResource,
+                        ));
+                    }
                 }
             } else {
                 list.ResourceBarrier(&[D3D12_RESOURCE_BARRIER {

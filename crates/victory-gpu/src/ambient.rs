@@ -398,6 +398,26 @@ void clear_air(uint3 at : SV_DispatchThreadID) {
 }
 #endif
 
+#if defined(REFLECT) || defined(RAISE)
+// Filter uninitialized/corrupted RT-off screen-probe and reflection garbage
+// tiles/sparkles while keeping natural blue skies, foliage bounce, and warm
+// golden sunsets intact.
+bool is_probe_garbage(float3 c) {
+    if (any(isnan(c)) || any(isinf(c))) return true;
+    // 1) Magenta / pink / purple probe garbage (low green vs red & blue).
+    if (c.g < 0.78 * min(c.r, c.b) && max(c.r, c.b) > 0.015) return true;
+    // 2) Violet / hyper-saturated blue garbage.
+    if (c.b > 2.2 * c.g && c.b > 1.15 * c.r && c.b > 0.015) return true;
+    // 3) Neon green probe garbage (real foliage bounce retains warm red light).
+    if (c.g > 1.42 * max(c.r, c.b) && c.g > 0.015) return true;
+    // 4) Neon cyan probe garbage (near-zero red with green ~>= blue).
+    if (c.r < 0.30 * min(c.g, c.b) && c.g > 0.85 * c.b && max(c.g, c.b) > 0.015) return true;
+    // 5) Neon yellow/lime probe garbage (keeps warm orange sunsets where r > 1.25 * g).
+    if (c.b < 0.25 * min(c.r, c.g) && c.g > 0.82 * c.r && max(c.r, c.g) > 0.04) return true;
+    return false;
+}
+#endif
+
 #ifdef REFLECT
 RWTexture2D<float4> mirror : register(u0);
 // What a missed reflection ray brought (the sky probe) is no more than a
@@ -420,9 +440,14 @@ void cap_reflect(uint3 at : SV_DispatchThreadID) {
     all = lerp(all, cells[CELLS].rgb, 0.2) * level;
     float cap = max(dot(all, LUMA) * most, 1e-6);
     float4 c = mirror[at.xy];
-    bool bad = any(isnan(c.rgb)) || any(isinf(c.rgb));
-    float has = dot(max(c.rgb, 0.0), LUMA);
-    if (has > cap || bad) mirror[at.xy] = float4(bad ? 0.0 : c.rgb * (cap / has), c.a);
+    float3 rgb = max(c.rgb, 0.0);
+    bool bad = any(isnan(c.rgb)) || any(isinf(c.rgb)) || is_probe_garbage(rgb);
+    float has = dot(rgb, LUMA);
+    if (bad) {
+        mirror[at.xy] = float4(0.0, 0.0, 0.0, c.a);
+    } else if (has > cap) {
+        mirror[at.xy] = float4(rgb * (cap / has), c.a);
+    }
 }
 #endif
 
@@ -503,19 +528,7 @@ void raise(uint3 at : SV_DispatchThreadID) {
     found = clamp(found, 0.2 * all, 2.5 * all);
     found = lerp(found, cells[CELLS].rgb, 0.2) * level * open;
     float3 was = unpack(light[p]);
-    if (any(isnan(was)) || any(isinf(was))) was = 0.0;
-    // Filter uninitialized/corrupted RT-off screen-probe garbage tiles while
-    // keeping natural blue skies, lush bounce, and warm golden sunsets intact.
-    // 1) Magenta / pink / purple probe garbage (low green vs red & blue).
-    if (was.g < 0.72 * min(was.r, was.b) && max(was.r, was.b) > 0.02) was = 0.0;
-    // 2) Violet / hyper-saturated blue garbage.
-    if (was.b > 2.2 * was.g && was.b > 1.15 * was.r && was.b > 0.02) was = 0.0;
-    // 3) Neon green probe garbage (real foliage bounce retains warm red light).
-    if (was.g > 1.65 * max(was.r, was.b) && was.g > 0.02) was = 0.0;
-    // 4) Neon cyan probe garbage (near-zero red with green ~>= blue).
-    if (was.r < 0.30 * min(was.g, was.b) && was.g > 0.85 * was.b && max(was.g, was.b) > 0.02) was = 0.0;
-    // 5) Neon yellow/lime probe garbage (keeps warm orange sunsets where r > 1.25 * g).
-    if (was.b < 0.25 * min(was.r, was.g) && was.g > 0.82 * was.r && max(was.r, was.g) > 0.05) was = 0.0;
+    if (is_probe_garbage(was)) was = 0.0;
     float left = dot(was, LUMA);
     // What the program left counts as far as it can be true: the sky's light
     // outdoors, not the blocks of other memory.

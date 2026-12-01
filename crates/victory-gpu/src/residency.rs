@@ -400,9 +400,9 @@ pub(crate) fn compute_vram_policy(
             // 8 GB cards never deadlock between eviction and texture admission:
             // non-texture render targets + buffers hold ~3.6–4.0 GB on Series S,
             // so `room_pct = 90` (~6.3 GB on a 7.0 GB budget) lets idle distant
-            // textures evict at 78% and immediately recycle pool slots for fresh
-            // NPC faces/walls without overflowing DXGI budget (95% hard cap).
-            texture_keep_percent: 78,
+            // textures evict at 74% and immediately recycle pool slots for fresh
+            // trees/NPC faces/walls without overflowing DXGI budget (95% hard cap).
+            texture_keep_percent: 74,
             texture_room_percent: 90,
             targets_room_mb: 1024,
             card_buffers_min_kb: 512,
@@ -702,7 +702,7 @@ mod tests {
         assert!(p12.texture_keep_percent <= p16_16ram.texture_keep_percent);
         assert!(p16_16ram.texture_keep_percent < p16_32ram.texture_keep_percent);
         assert!(p16_32ram.texture_keep_percent < p24.texture_keep_percent);
-        assert_eq!(p8.texture_keep_percent, 78);
+        assert_eq!(p8.texture_keep_percent, 74);
         assert_eq!(p8.texture_room_percent, 90);
         assert!(p8.texture_keep_percent < p8.pool_reclaim_percent);
         assert!(p8.pool_reclaim_percent < p8.texture_room_percent);

@@ -5898,11 +5898,75 @@ impl FoundCache {
     }
 }
 
+const HELD_SCOPE_MOST: usize = 32;
+
+struct HeldScope {
+    depth: usize,
+    changed: u64,
+    spans: Vec<(u64, u64, Arc<Shadow>)>,
+}
+
+impl HeldScope {
+    const fn new() -> Self {
+        Self { depth: 0, changed: 0, spans: Vec::new() }
+    }
+
+    fn insert(&mut self, start: u64, safe_end: u64, changed: u64, shadow: &Arc<Shadow>) {
+        if self.depth == 0 {
+            return;
+        }
+        if self.changed != changed {
+            self.spans.clear();
+            self.changed = changed;
+        }
+        if let Some(slot) = self.spans.iter_mut().find(|(s, e, _)| *s == start && *e == safe_end) {
+            slot.2 = shadow.clone();
+            return;
+        }
+        if self.spans.len() >= HELD_SCOPE_MOST {
+            self.spans.swap_remove(0);
+        }
+        self.spans.push((start, safe_end, shadow.clone()));
+    }
+}
+
 thread_local! {
     /// The last answers of [`lookup`] out of [`BUFFERS`], by safe span and by
     /// exact ask: the same buffers are asked about draw after draw, from six
     /// threads, each time through the map's lock and a dozen of its nodes.
     static FOUND: std::cell::RefCell<FoundCache> = const { std::cell::RefCell::new(FoundCache::new()) };
+    /// Short-lived strong-`Arc` span cache active inside [`with_held_scope`]:
+    /// avoids `SeqCst` fences, `Weak::upgrade()`, and `BUFFERS.read()` across
+    /// tight per-chunk descriptor passes without holding any lock or pinning
+    /// shadows past the scope.
+    static HELD_SCOPE: std::cell::RefCell<HeldScope> = const { std::cell::RefCell::new(HeldScope::new()) };
+}
+
+/// Runs `f` with a short-lived thread-local strong-`Arc` shadow span cache
+/// (cleared automatically on return or unwind so eviction is unaffected).
+pub(crate) fn with_held_scope<R>(f: impl FnOnce() -> R) -> R {
+    struct Guard;
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            HELD_SCOPE.with(|s| {
+                let mut s = s.borrow_mut();
+                s.depth = s.depth.saturating_sub(1);
+                if s.depth == 0 {
+                    s.spans.clear();
+                }
+            });
+        }
+    }
+    HELD_SCOPE.with(|s| {
+        let mut s = s.borrow_mut();
+        if s.depth == 0 {
+            s.spans.clear();
+            s.changed = BUFFERS_CHANGED.load(Ordering::Acquire);
+        }
+        s.depth += 1;
+    });
+    let _guard = Guard;
+    f()
 }
 
 /// Whether [`FOUND`] is kept (`VICTORY_QUICK_FIND=0`: not).
@@ -5918,11 +5982,33 @@ fn found_at(address: u64, len: u64) -> usize {
 /// What this thread remembers of an ask, if nothing changed since.
 fn found(address: u64, len: u64) -> Option<Arc<Shadow>> {
     let end = address.checked_add(len.max(1))?;
+    // Ultra-fast path inside `with_held_scope`: strong `Arc` already pinned
+    // for this chunk, so a single `Acquire` load suffices (no `mfence` / `Weak::upgrade`).
+    let held_hit = HELD_SCOPE.with(|s| {
+        let s = s.borrow();
+        if s.depth == 0 {
+            return None;
+        }
+        if BUFFERS_CHANGED.load(Ordering::Acquire) != s.changed {
+            return None;
+        }
+        for (start, safe_end, shadow) in &s.spans {
+            if address >= *start && end <= *safe_end {
+                return Some(shadow.clone());
+            }
+        }
+        None
+    });
+    if held_hit.is_some() {
+        return held_hit;
+    }
     let changed = BUFFERS_CHANGED.load(Ordering::SeqCst);
+    let mut span_hit: Option<(u64, u64)> = None;
     let shadow = FOUND.with(|f| {
         let f = f.borrow();
         for (start, safe_end, at, shadow) in &f.spans {
             if *at == changed && address >= *start && end <= *safe_end {
+                span_hit = Some((*start, *safe_end));
                 return shadow.upgrade();
             }
         }
@@ -5932,7 +6018,13 @@ fn found(address: u64, len: u64) -> Option<Arc<Shadow>> {
     // Whoever takes the map to let a copy go that nobody holds finds it held
     // now, or had counted before: then it is not handed out.
     std::sync::atomic::fence(Ordering::SeqCst);
-    (BUFFERS_CHANGED.load(Ordering::SeqCst) == changed).then_some(shadow)
+    if BUFFERS_CHANGED.load(Ordering::SeqCst) != changed {
+        return None;
+    }
+    if let Some((start, safe_end)) = span_hit {
+        HELD_SCOPE.with(|s| s.borrow_mut().insert(start, safe_end, changed, &shadow));
+    }
+    Some(shadow)
 }
 
 /// Remembers an answer given while `changed` was the count.
@@ -5963,6 +6055,7 @@ fn remember_span(start: u64, safe_end: u64, changed: u64, shadow: &Arc<Shadow>) 
         f.span_next = (i + 1) & (FOUND_SPANS - 1);
         f.spans[i] = (start, safe_end, changed, Arc::downgrade(shadow));
     });
+    HELD_SCOPE.with(|s| s.borrow_mut().insert(start, safe_end, changed, shadow));
 }
 
 fn buffers_read() -> std::sync::RwLockReadGuard<'static, BTreeMap<(u64, usize), Entry>> {
@@ -6084,6 +6177,9 @@ pub(crate) fn find_any(address: u64, len: u64) -> Option<Arc<Shadow>> {
 
 /// The copy [`find`] gives for a range inside a title buffer, if it was made.
 pub(crate) fn peek(address: u64, len: u64) -> Option<Arc<Shadow>> {
+    if quick_find() && let Some(shadow) = found(address, len) {
+        return Some(shadow);
+    }
     let end = address.checked_add(len.max(1))?;
     buffers_read().range(..=(address, usize::MAX)).rev().take(64).find(|(_, e)| e.end >= end).and_then(|(_, e)| e.shadow.clone())
 }

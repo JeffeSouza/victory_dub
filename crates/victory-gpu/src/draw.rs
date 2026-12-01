@@ -1438,7 +1438,9 @@ fn heap_buffer_pass(heap: &crate::descriptor::Heap, host: &crate::descriptor::ho
     if !parts.is_empty() {
         let _p2_sl = crate::phase2_prof::span(crate::phase2_prof::t::HBP_SLOTS);
         crate::land::each_view(false, parts.len(), &|n| {
-            let looked: Vec<_> = parts[n].iter().map(|&index| (index, look(index))).collect();
+            let looked: Vec<_> = crate::shadow::with_held_scope(|| {
+                parts[n].iter().map(|&index| (index, look(index))).collect()
+            });
             // (After each piece while the device lives: a cheap query.)
             if alive
                 && let Some(why) = crate::descriptor::host::device_removed()

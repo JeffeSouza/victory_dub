@@ -388,6 +388,11 @@ void clear_air(uint3 at : SV_DispatchThreadID) {
     float far = float(at.z) / float(d);
     float cap = air * lerp(dot(cells[CELLS].rgb, LUMA), dot(seen_there, LUMA), far);
     float3 c = scattered[at];
+    if (any(isnan(c)) || any(isinf(c))) {
+        scattered[at] = 0.0;
+        return;
+    }
+    c = max(c, 0.0);
     float has = dot(c, LUMA);
     if (has > cap) scattered[at] = c * (cap / has);
 }
@@ -415,8 +420,9 @@ void cap_reflect(uint3 at : SV_DispatchThreadID) {
     all = lerp(all, cells[CELLS].rgb, 0.2) * level;
     float cap = max(dot(all, LUMA) * most, 1e-6);
     float4 c = mirror[at.xy];
+    bool bad = any(isnan(c.rgb)) || any(isinf(c.rgb));
     float has = dot(max(c.rgb, 0.0), LUMA);
-    if (has > cap || any(isnan(c.rgb))) mirror[at.xy] = float4(any(isnan(c.rgb)) ? 0.0 : c.rgb * (cap / has), c.a);
+    if (has > cap || bad) mirror[at.xy] = float4(bad ? 0.0 : c.rgb * (cap / has), c.a);
 }
 #endif
 
@@ -497,10 +503,19 @@ void raise(uint3 at : SV_DispatchThreadID) {
     found = clamp(found, 0.2 * all, 2.5 * all);
     found = lerp(found, cells[CELLS].rgb, 0.2) * level * open;
     float3 was = unpack(light[p]);
-    // Filter magenta/violet garbage probes left by uninitialized/corrupted memory.
-    if (was.g < 0.5 * min(was.r, was.b) && max(was.r, was.b) > 0.02) was = 0.0;
-    // Also drop bluer violet probe garbage (blue > 2.5x green and > red); keeps sky and sunsets intact.
-    if (was.b > 2.5 * was.g && was.b > was.r && was.b > 0.02) was = 0.0;
+    if (any(isnan(was)) || any(isinf(was))) was = 0.0;
+    // Filter uninitialized/corrupted RT-off screen-probe garbage tiles while
+    // keeping natural blue skies, lush bounce, and warm golden sunsets intact.
+    // 1) Magenta / pink / purple probe garbage (low green vs red & blue).
+    if (was.g < 0.72 * min(was.r, was.b) && max(was.r, was.b) > 0.02) was = 0.0;
+    // 2) Violet / hyper-saturated blue garbage.
+    if (was.b > 2.2 * was.g && was.b > 1.15 * was.r && was.b > 0.02) was = 0.0;
+    // 3) Neon green probe garbage (real foliage bounce retains warm red light).
+    if (was.g > 1.65 * max(was.r, was.b) && was.g > 0.02) was = 0.0;
+    // 4) Neon cyan probe garbage (near-zero red with green ~>= blue).
+    if (was.r < 0.30 * min(was.g, was.b) && was.g > 0.85 * was.b && max(was.g, was.b) > 0.02) was = 0.0;
+    // 5) Neon yellow/lime probe garbage (keeps warm orange sunsets where r > 1.25 * g).
+    if (was.b < 0.25 * min(was.r, was.g) && was.g > 0.82 * was.r && max(was.r, was.g) > 0.05) was = 0.0;
     float left = dot(was, LUMA);
     // What the program left counts as far as it can be true: the sky's light
     // outdoors, not the blocks of other memory.

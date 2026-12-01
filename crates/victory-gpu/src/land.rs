@@ -29,8 +29,9 @@
 //! [`crate::watch::landed_beside`] notes the blocks written afterwards, so
 //! that the next refresh takes them as before.
 
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Condvar, Mutex, MutexGuard, OnceLock};
+use std::cell::UnsafeCell;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Condvar, Mutex, OnceLock};
 
 /// The unit pieces are cut in (of title memory), and the guards' blocks.
 pub(crate) const BLOCK: usize = 64 << 10;
@@ -212,27 +213,37 @@ pub(crate) fn log(frames: f64) {
     }
 }
 
+/// Spin iterations before parking on the condvar (~3-6 us on modern x86-64).
+/// Eliminates kernel futex wake/sleep round-trips across back-to-back per-frame
+/// `each` / `each_under` / `each_view` batches while staying 0% CPU when idle.
+const POOL_SPIN: u32 = 256;
+
 /// Threads kept for landing, and the work they are at.
 struct Pool {
-    state: Mutex<State>,
+    park_mu: Mutex<()>,
     more: Condvar,
     idle: Condvar,
     /// One batch at a time.
     turn: Mutex<()>,
     threads: usize,
-    next: std::sync::atomic::AtomicUsize,
-    stop: std::sync::atomic::AtomicBool,
+    /// Published by `each` before bumping `generation` (`SeqCst`); read by
+    /// helpers only while counted in `active` before `closed_gen == gen`.
+    work: UnsafeCell<Option<Work>>,
+    count: AtomicUsize,
+    generation: AtomicU64,
+    closed_gen: AtomicU64,
+    active: AtomicUsize,
+    parked: AtomicUsize,
+    main_waiting: AtomicBool,
+    panicked: AtomicBool,
+    next: AtomicUsize,
+    stop: AtomicBool,
 }
 
-struct State {
-    /// What to do with each number below `count`.
-    work: Option<Work>,
-    count: usize,
-    generation: u64,
-    /// Helpers inside a batch.
-    running: usize,
-    panicked: bool,
-}
+// SAFETY: `work` is mutated only under `turn` while `active == 0` and before
+// `generation` is incremented (`SeqCst`); helpers read `work` only while
+// counted in `active` and `closed_gen != generation`.
+unsafe impl Sync for Pool {}
 
 #[derive(Clone, Copy)]
 struct Work(*const (dyn Fn(usize) + Sync));
@@ -242,23 +253,27 @@ struct Work(*const (dyn Fn(usize) + Sync));
 unsafe impl Send for Work {}
 
 impl Pool {
-    fn state(&self) -> MutexGuard<'_, State> {
-        self.state.lock().unwrap_or_else(|e| e.into_inner())
-    }
-
     fn new(name: &'static str, threads: usize) -> &'static Pool {
         Pool::with_priority(name, threads, true)
     }
 
     fn with_priority(name: &'static str, threads: usize, raised: bool) -> &'static Pool {
         let pool: &'static Pool = Box::leak(Box::new(Pool {
-            state: Mutex::new(State { work: None, count: 0, generation: 0, running: 0, panicked: false }),
+            park_mu: Mutex::new(()),
             more: Condvar::new(),
             idle: Condvar::new(),
             turn: Mutex::new(()),
             threads,
-            next: std::sync::atomic::AtomicUsize::new(0),
-            stop: std::sync::atomic::AtomicBool::new(false),
+            work: UnsafeCell::new(None),
+            count: AtomicUsize::new(0),
+            generation: AtomicU64::new(0),
+            closed_gen: AtomicU64::new(0),
+            active: AtomicUsize::new(0),
+            parked: AtomicUsize::new(0),
+            main_waiting: AtomicBool::new(false),
+            panicked: AtomicBool::new(false),
+            next: AtomicUsize::new(0),
+            stop: AtomicBool::new(false),
         }));
         for i in 1..threads {
             // (A helper that is not there is only missed.)
@@ -280,48 +295,73 @@ impl Pool {
         // priority so they never preempt `victory-submit` on 6-core CPUs.
         let mut priority = raised.then(crate::cores::Priority::new);
         let mut last_gen = 0u64;
-        let mut state = self.state();
         loop {
-            let (work, count, epoch) = loop {
-                if let Some(work) = state.work
-                    && state.generation != last_gen
-                {
-                    let (count, epoch) = (state.count, state.generation);
-                    state.running += 1;
-                    break (work, count, epoch);
+            // Lock-free spin-wait for back-to-back batches before parking.
+            let mut epoch = self.generation.load(Ordering::Acquire);
+            if epoch == last_gen {
+                for _ in 0..POOL_SPIN {
+                    std::hint::spin_loop();
+                    epoch = self.generation.load(Ordering::Acquire);
+                    if epoch != last_gen {
+                        break;
+                    }
                 }
-                state = self.more.wait(state).unwrap_or_else(|e| e.into_inner());
-            };
+            }
+            if epoch == last_gen {
+                let mut guard = self.park_mu.lock().unwrap_or_else(|e| e.into_inner());
+                self.parked.fetch_add(1, Ordering::SeqCst);
+                loop {
+                    epoch = self.generation.load(Ordering::SeqCst);
+                    if epoch != last_gen {
+                        break;
+                    }
+                    guard = self.more.wait(guard).unwrap_or_else(|e| e.into_inner());
+                }
+                self.parked.fetch_sub(1, Ordering::Relaxed);
+                drop(guard);
+            }
             last_gen = epoch;
-            drop(state);
 
-            if let Some(p) = &mut priority {
-                p.keep();
-            }
-            let mut panicked = false;
-            loop {
-                if self.stop.load(Ordering::Relaxed) {
-                    break;
+            // Dekker pair with `each()` storing `closed_gen = epoch` then loading `active`.
+            self.active.fetch_add(1, Ordering::SeqCst);
+            if self.closed_gen.load(Ordering::SeqCst) == epoch {
+                if self.active.fetch_sub(1, Ordering::SeqCst) == 1 && self.main_waiting.load(Ordering::SeqCst) {
+                    let _g = self.park_mu.lock().unwrap_or_else(|e| e.into_inner());
+                    self.idle.notify_all();
                 }
-                let i = self.next.fetch_add(1, Ordering::Relaxed);
-                if i >= count {
-                    break;
-                }
-                let working = crate::timeline::span("a landing's job");
-                // SAFETY: counted in `running`, so `each` has not returned.
-                let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unsafe { (*work.0)(i) }));
-                working.end();
-                if ran.is_err() {
-                    self.stop.store(true, Ordering::Relaxed);
-                    panicked = true;
-                    break;
-                }
+                continue;
             }
 
-            state = self.state();
-            state.running -= 1;
-            state.panicked |= panicked;
-            if state.running == 0 {
+            // SAFETY: `epoch` was published before `closed_gen == epoch` and we
+            // are counted in `active`, so `each()` cannot mutate `work` yet.
+            let work = unsafe { *self.work.get() };
+            let count = self.count.load(Ordering::Relaxed);
+            if let Some(work) = work {
+                if let Some(p) = &mut priority {
+                    p.keep();
+                }
+                loop {
+                    if self.stop.load(Ordering::Relaxed) {
+                        break;
+                    }
+                    let i = self.next.fetch_add(1, Ordering::Relaxed);
+                    if i >= count {
+                        break;
+                    }
+                    let working = crate::timeline::span("a landing's job");
+                    // SAFETY: counted in `active`, so `each` has not returned.
+                    let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unsafe { (*work.0)(i) }));
+                    working.end();
+                    if ran.is_err() {
+                        self.stop.store(true, Ordering::Relaxed);
+                        self.panicked.store(true, Ordering::Release);
+                        break;
+                    }
+                }
+            }
+
+            if self.active.fetch_sub(1, Ordering::SeqCst) == 1 && self.main_waiting.load(Ordering::SeqCst) {
+                let _g = self.park_mu.lock().unwrap_or_else(|e| e.into_inner());
                 self.idle.notify_all();
             }
         }
@@ -338,18 +378,25 @@ impl Pool {
         let _turn = self.turn.lock().unwrap_or_else(|e| e.into_inner());
         // SAFETY: the lifetime is left out only until this call returns, and
         // it does not before no helper is inside `f` and none can enter.
-        let work = Work(unsafe { std::mem::transmute::<*const (dyn Fn(usize) + Sync + '_), *const (dyn Fn(usize) + Sync + 'static)>(f) });
+        let work = Work(unsafe {
+            std::mem::transmute::<*const (dyn Fn(usize) + Sync + '_), *const (dyn Fn(usize) + Sync + 'static)>(f)
+        });
+        // SAFETY: `_turn` serializes callers and `active == 0` from prior batch.
+        unsafe { *self.work.get() = Some(work) };
+        self.count.store(count, Ordering::Relaxed);
         self.next.store(0, Ordering::Relaxed);
         self.stop.store(false, Ordering::Relaxed);
-        {
-            let mut state = self.state();
-            state.generation = state.generation.wrapping_add(1);
-            (state.work, state.count, state.panicked) = (Some(work), count, false);
-        }
-        if count > self.threads {
-            self.more.notify_all();
-        } else {
-            (1..count).for_each(|_| self.more.notify_one());
+        self.panicked.store(false, Ordering::Relaxed);
+        let epoch = self.generation.load(Ordering::Relaxed).wrapping_add(1);
+        self.generation.store(epoch, Ordering::SeqCst);
+        // Only enter the kernel wake path when at least one worker actually parked.
+        if self.parked.load(Ordering::SeqCst) > 0 {
+            let _g = self.park_mu.lock().unwrap_or_else(|e| e.into_inner());
+            if count > self.threads {
+                self.more.notify_all();
+            } else {
+                (1..count).for_each(|_| self.more.notify_one());
+            }
         }
         let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             loop {
@@ -366,14 +413,28 @@ impl Pool {
         if ran.is_err() {
             self.stop.store(true, Ordering::Relaxed);
         }
-        let mut state = self.state();
-        // (After a panic here: nothing more is begun.)
-        state.work = None;
-        while state.running > 0 {
-            state = self.idle.wait(state).unwrap_or_else(|e| e.into_inner());
+        // Close this generation so late-waking workers bail out immediately,
+        // then wait until every worker already inside `f` drains to 0.
+        self.closed_gen.store(epoch, Ordering::SeqCst);
+        if self.active.load(Ordering::SeqCst) > 0 {
+            for _ in 0..POOL_SPIN {
+                std::hint::spin_loop();
+                if self.active.load(Ordering::Acquire) == 0 {
+                    break;
+                }
+            }
+            if self.active.load(Ordering::SeqCst) > 0 {
+                let mut guard = self.park_mu.lock().unwrap_or_else(|e| e.into_inner());
+                self.main_waiting.store(true, Ordering::SeqCst);
+                while self.active.load(Ordering::SeqCst) > 0 {
+                    guard = self.idle.wait(guard).unwrap_or_else(|e| e.into_inner());
+                }
+                self.main_waiting.store(false, Ordering::Relaxed);
+            }
         }
-        let panicked = state.panicked;
-        drop(state);
+        // SAFETY: `active == 0` and `closed_gen == epoch`, so no helper can read `work`.
+        unsafe { *self.work.get() = None };
+        let panicked = self.panicked.load(Ordering::Acquire);
         if let Err(panic) = ran {
             std::panic::resume_unwind(panic);
         }

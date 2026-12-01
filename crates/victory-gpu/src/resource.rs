@@ -1953,12 +1953,12 @@ fn room_now(memory: Option<[u64; 4]>) -> bool {
             // room for them (`crate::shadow::ram_tight`).
             let percent = if crate::shadow::ram_tight() { room_percent().saturating_sub(3) } else { room_percent() };
             let pool_free = crate::pool::texture_room();
-            // When `pool_tex` already holds >= 64 MiB of pre-allocated free
+            // When `pool_tex` already holds >= 8 MiB of pre-allocated free
             // slices (reclaimed from evicted distant textures) and raw VRAM is
             // within the live DXGI budget, uploading reuses existing pool blocks
             // at zero extra DXGI VRAM cost — never refuse uploads or drop slots
-            // to `null_no_room` black textures while hundreds of MiB sit empty.
-            if pool_free >= (64 << 20) && used < budget {
+            // to `null_no_room` green/black textures while tens of MiB sit empty.
+            if pool_free >= (8 << 20) && used < budget {
                 return true;
             }
             // Only enforce the raw DXGI VRAM ceiling (95%) when the texture pool

@@ -127,6 +127,7 @@ fn build() -> [u8; BUILD_LEN] {
             "VICTORY_MESH_OUTPUT_STRICT",
             "VICTORY_BVH_FENCES",
             "VICTORY_BVH_BOUNDS",
+            "VICTORY_VMEM_ALIGN4",
         ] {
             bytes.extend_from_slice(name.as_bytes());
             bytes.push(b'=');

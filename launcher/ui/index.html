@@ -1,0 +1,859 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>VIctory Jeff</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <!-- Animated warm ember canvas + subtle atmospheric grid -->
+  <canvas id="ember-canvas"></canvas>
+  <div class="bg-grid"></div>
+  <div class="bg-vignette"></div>
+
+  <!-- Custom frameless titlebar (Leila style) -->
+  <header class="titlebar" id="titlebar">
+    <div class="titlebar-left" data-drag>
+      <span class="titlebar-mark">VI</span>
+      <span class="titlebar-name">VICTORY JEFF</span>
+      <span class="titlebar-pill" id="tb-status-pill">READY</span>
+    </div>
+    <div class="titlebar-controls">
+      <button class="win-btn" id="btn-min" title="Minimizar" aria-label="Minimizar">
+        <svg viewBox="0 0 12 12"><line x1="2" y1="6" x2="10" y2="6" /></svg>
+      </button>
+      <button class="win-btn" id="btn-max" title="Maximizar" aria-label="Maximizar">
+        <svg viewBox="0 0 12 12"><rect x="2.2" y="2.2" width="7.6" height="7.6" rx="1" /></svg>
+      </button>
+      <button class="win-btn close" id="btn-close" title="Fechar" aria-label="Fechar">
+        <svg viewBox="0 0 12 12"><line x1="2.5" y1="2.5" x2="9.5" y2="9.5" /><line x1="9.5" y1="2.5" x2="2.5" y2="9.5" /></svg>
+      </button>
+    </div>
+  </header>
+
+  <div class="app-shell">
+    <!-- Floating pill left navigation rail -->
+    <aside class="nav-column">
+      <nav class="nav-pill" aria-label="Navegacao principal">
+        <button class="nav-item active" data-view="play">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="2" y="6" width="20" height="12" rx="4"/>
+            <path d="M6 12h4M8 10v4"/>
+            <circle cx="15.5" cy="11" r="1" fill="currentColor"/>
+            <circle cx="17.5" cy="13" r="1" fill="currentColor"/>
+          </svg>
+          <span>Play</span>
+        </button>
+        <button class="nav-item" data-view="controls">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="2" y="5" width="20" height="14" rx="2.5"/>
+            <path d="M6 9h.01M10 9h.01M14 9h.01M18 9h.01M6 13h.01M10 13h.01M14 13h.01M18 13h.01M8 16h8"/>
+          </svg>
+          <span>Controls</span>
+        </button>
+        <button class="nav-item" data-view="settings">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="4" y1="7" x2="20" y2="7"/><circle cx="9" cy="7" r="2.2" fill="#130d1b"/>
+            <line x1="4" y1="12" x2="20" y2="12"/><circle cx="15" cy="12" r="2.2" fill="#130d1b"/>
+            <line x1="4" y1="17" x2="20" y2="17"/><circle cx="10" cy="17" r="2.2" fill="#130d1b"/>
+          </svg>
+          <span>Settings</span>
+        </button>
+        <button class="nav-item" data-view="tools">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/>
+          </svg>
+          <span>Tools</span>
+        </button>
+      </nav>
+
+      <div class="brand-footer">
+        <div class="brand-footer-name">VICTORY JEFF</div>
+        <div class="brand-footer-ver" id="sidebar-version">v2026.11.30.8</div>
+      </div>
+    </aside>
+
+    <!-- Main stage -->
+    <main class="main-stage">
+      <!-- ================= VIEW: PLAY (Leila Home) ================= -->
+      <section class="view active" id="view-play">
+        <div class="play-wrap">
+          <div class="hero-card">
+            <!-- Tilted glowing ticket launch card -->
+            <div class="ticket-slot">
+              <button class="launch-ticket" id="ticket-launch-btn" title="Iniciar Grand Theft Auto VI">
+                <span class="ticket-glow"></span>
+                <span class="ticket-body">
+                  <span class="ticket-top">
+                    <span class="ticket-no">
+                      <span class="ticket-dot" id="ticket-dot"></span>
+                      No. 01
+                    </span>
+                    <span class="ticket-tag" id="ticket-build-chip">NATIVE</span>
+                  </span>
+
+                  <span class="ticket-center">
+                    <svg class="ticket-logo" viewBox="0 0 120 84" fill="none">
+                      <defs>
+                        <linearGradient id="viGrad" x1="0" y1="0" x2="120" y2="84" gradientUnits="userSpaceOnUse">
+                          <stop offset="0%" stop-color="#FFFFFF"/>
+                          <stop offset="72%" stop-color="#FFE6DF"/>
+                          <stop offset="100%" stop-color="#FF9472"/>
+                        </linearGradient>
+                      </defs>
+                      <path d="M16 14L40 70H54L78 14H61L47 50L33 14H16Z" fill="url(#viGrad)"/>
+                      <path d="M84 14H101V70H84V14Z" fill="url(#viGrad)"/>
+                      <rect x="84" y="8" width="17" height="3.5" rx="1.5" fill="#FF6B4A"/>
+                    </svg>
+                    <span class="ticket-sub">JEFF EDITION · RX 6600</span>
+                  </span>
+
+                  <span class="ticket-notch left"></span>
+                  <span class="ticket-notch right"></span>
+
+                  <span class="ticket-strip" id="ticket-strip">
+                    <span class="ticket-cta">
+                      <span class="cta-icon" id="ticket-cta-icon">▶</span>
+                      <span id="ticket-cta-text">LAUNCH</span>
+                    </span>
+                    <svg class="ticket-barcode" viewBox="0 0 64 22" fill="currentColor" aria-hidden="true">
+                      <rect x="0" y="0" width="2.2" height="22"/><rect x="4" y="0" width="1" height="22"/>
+                      <rect x="7" y="0" width="3" height="22"/><rect x="12" y="0" width="1.2" height="22"/>
+                      <rect x="15" y="0" width="2" height="22"/><rect x="19" y="0" width="1" height="22"/>
+                      <rect x="22" y="0" width="3.5" height="22"/><rect x="27.5" y="0" width="1.2" height="22"/>
+                      <rect x="31" y="0" width="2.2" height="22"/><rect x="35" y="0" width="1" height="22"/>
+                      <rect x="38" y="0" width="2.8" height="22"/><rect x="43" y="0" width="1.5" height="22"/>
+                      <rect x="46.5" y="0" width="1" height="22"/><rect x="49.5" y="0" width="3.2" height="22"/>
+                      <rect x="54.5" y="0" width="1.2" height="22"/><rect x="57.5" y="0" width="2.2" height="22"/>
+                      <rect x="61.5" y="0" width="2.5" height="22"/>
+                    </svg>
+                  </span>
+                </span>
+              </button>
+            </div>
+
+            <!-- Hero content right -->
+            <div class="hero-copy">
+              <div class="hero-eyebrow">
+                <span class="eyebrow-badge">VI</span>
+                <span>WELCOME TO <strong class="accent-text">VICTORY JEFF</strong></span>
+              </div>
+              <h1 class="hero-title" id="hero-title">READY TO PLAY</h1>
+              <p class="hero-sub" id="hero-sub">Carregando configurações...</p>
+
+              <!-- Live inline shader progress box (hidden unless warming/precompiling) -->
+              <div class="prep-box hidden" id="home-prep-box">
+                <div class="prep-head">
+                  <span class="prep-phase" id="home-prep-phase">Preparando shaders...</span>
+                  <span class="prep-pct" id="home-prep-pct">0%</span>
+                </div>
+                <div class="prep-track">
+                  <div class="prep-fill" id="home-prep-fill" style="width: 0%"></div>
+                </div>
+                <div class="prep-foot">
+                  <span class="prep-detail" id="home-prep-detail">Aguardando...</span>
+                  <button class="btn-mini danger" id="btn-cancel-prep-home">Cancelar</button>
+                </div>
+              </div>
+
+              <!-- Quick action bar -->
+              <div class="hero-actions" id="hero-actions">
+                <button class="btn-glass" id="btn-home-warm">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/></svg>
+                  <span>Warm Shaders</span>
+                </button>
+                <button class="btn-glass" id="btn-home-prompts">
+                  <span class="dot-ind" id="dot-prompts"></span>
+                  <span id="lbl-home-prompts">PC Keys: On</span>
+                </button>
+                <button class="btn-glass danger hidden" id="btn-home-kill">
+                  <span>Encerrar Jogo</span>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Bottom 3 Leila quick-status cards -->
+          <div class="status-grid">
+            <button class="status-card" id="card-build" data-nav="settings:engine">
+              <span class="status-arrow">↗</span>
+              <div class="status-top">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M8 10l2.5 2L8 14M13 14h3"/></svg>
+                <span class="status-val emerald" id="stat-build-val">Native</span>
+              </div>
+              <div class="status-label">Sua build</div>
+              <div class="status-meta" id="stat-build-meta">victory-amd-jeff · PC Keys</div>
+            </button>
+
+            <button class="status-card" id="card-graphics" data-nav="settings:display">
+              <span class="status-arrow">↗</span>
+              <div class="status-top">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 19a7 7 0 1 0-7-7"/><path d="M12 12l4-4"/><circle cx="12" cy="12" r="1.5" fill="currentColor"/></svg>
+                <span class="status-val" id="stat-gfx-val">Low</span>
+              </div>
+              <div class="status-label">Gráficos</div>
+              <div class="status-meta" id="stat-gfx-meta">Series S · 1080p · FSR 3 + FG</div>
+            </button>
+
+            <button class="status-card" id="card-system" data-nav="settings:pc">
+              <span class="status-arrow">↗</span>
+              <div class="status-top">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
+                <span class="status-val" id="stat-sys-val">Check</span>
+              </div>
+              <div class="status-label">Sistema &amp; Cache</div>
+              <div class="status-meta" id="stat-sys-meta">Drivers, VRAM, cache e AMD Print</div>
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <!-- ================= VIEW: CONTROLS ================= -->
+      <section class="view" id="view-controls">
+        <div class="page-scroll">
+          <div class="page-header">
+            <div>
+              <h2 class="page-title">Teclado, Mouse &amp; Ícones</h2>
+              <p class="page-desc">Configure o mapeamento PC e visualize exatamente as teclas desenhadas na tela pelo nosso hook <span class="mono">VICTORY_PROMPTS=keys</span>.</p>
+            </div>
+          </div>
+
+          <div class="glass-card controls-top-card">
+            <div class="setting-row">
+              <div>
+                <div class="setting-name">Mouse e Teclado (PC Controls)</div>
+                <div class="setting-help">Habilita controle nativo por WASD + mouse (<span class="mono">VICTORY_KBM_PC=1</span>). F2 ou ~ alterna captura do mouse.</div>
+              </div>
+              <div class="seg-group" data-setting="mouse">
+                <button class="seg-btn" data-val="On">On</button>
+                <button class="seg-btn" data-val="Off">Off</button>
+              </div>
+            </div>
+
+            <div class="divider"></div>
+
+            <div class="setting-row">
+              <div>
+                <div class="setting-name">Ícones de Botões na Tela (HUD Prompts)</div>
+                <div class="setting-help"><strong>PC Keys</strong> redesenha os ícones Xbox direto na memória do jogo para teclas reais de teclado e mouse.</div>
+              </div>
+              <div class="seg-group" data-setting="prompts">
+                <button class="seg-btn" data-val="PC Keys">PC Keys</button>
+                <button class="seg-btn" data-val="Xbox">Xbox</button>
+              </div>
+            </div>
+
+            <div class="keycap-preview-bar" id="keycap-preview">
+              <span class="preview-label">PREVIEW NO HUD:</span>
+              <span class="keycap">Shift</span>
+              <span class="keycap">Space</span>
+              <span class="keycap">E</span>
+              <span class="keycap">F</span>
+              <span class="keycap">R</span>
+              <span class="keycap">Q</span>
+              <span class="keycap">Tab</span>
+              <span class="keycap">C</span>
+              <span class="keycap mouse">LMB</span>
+              <span class="keycap mouse">RMB</span>
+            </div>
+          </div>
+
+          <div class="keymap-grid" id="keymap-grid"></div>
+        </div>
+      </section>
+
+      <!-- ================= VIEW: SETTINGS (Leila Settings) ================= -->
+      <section class="view" id="view-settings">
+        <div class="settings-layout">
+          <!-- Secondary floating sub-navigation -->
+          <aside class="subnav-card">
+            <button class="subnav-item active" data-subtab="pc">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M9 2v2M15 2v2M9 20v2M15 20v2M2 9h2M2 15h2M20 9h2M20 15h2"/></svg>
+              <span>Seu PC</span>
+              <span class="sub-dot"></span>
+            </button>
+            <button class="subnav-item" data-subtab="display">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg>
+              <span>Tela &amp; FSR</span>
+              <span class="sub-dot"></span>
+            </button>
+            <button class="subnav-item" data-subtab="world">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 20l6-10 4 6 3-4 5 8H3z"/></svg>
+              <span>Mundo &amp; Sombras</span>
+              <span class="sub-dot"></span>
+            </button>
+            <button class="subnav-item" data-subtab="effects">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+              <span>Iluminação</span>
+              <span class="sub-dot"></span>
+            </button>
+            <button class="subnav-item" data-subtab="engine">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg>
+              <span>Motor &amp; Build</span>
+              <span class="sub-dot"></span>
+            </button>
+            <button class="subnav-item" data-subtab="about">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="M12 16v-4M12 8h.01"/></svg>
+              <span>Sobre</span>
+              <span class="sub-dot"></span>
+            </button>
+          </aside>
+
+          <!-- Sub-tab content area -->
+          <div class="settings-content">
+            <!-- SUBTAB: YOUR PC -->
+            <div class="subtab active" id="subtab-pc">
+              <div class="hw-grid">
+                <div class="hw-card">
+                  <div class="hw-icon">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="5" y="5" width="14" height="14" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3"/></svg>
+                  </div>
+                  <div class="hw-text">
+                    <div class="hw-title" id="hw-cpu">Detectando CPU...</div>
+                    <div class="hw-sub" id="hw-cpu-sub">PROCESSOR</div>
+                  </div>
+                </div>
+
+                <div class="hw-card">
+                  <div class="hw-icon">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="2" y="5" width="20" height="12" rx="2"/><path d="M6 17v3M18 17v3M7 11h10"/></svg>
+                  </div>
+                  <div class="hw-text">
+                    <div class="hw-title" id="hw-gpu">Detectando GPU...</div>
+                    <div class="hw-sub" id="hw-gpu-sub">GRAPHICS</div>
+                  </div>
+                </div>
+
+                <div class="hw-card">
+                  <div class="hw-icon">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="7" width="18" height="10" rx="2"/><path d="M7 7V5M12 7V5M17 7V5M7 17v2M12 17v2M17 17v2"/></svg>
+                  </div>
+                  <div class="hw-text">
+                    <div class="hw-title" id="hw-ram">-- GB</div>
+                    <div class="hw-sub">MEMORY / System RAM</div>
+                  </div>
+                </div>
+
+                <div class="hw-card">
+                  <div class="hw-icon">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 20a8 8 0 1 0-8-8"/><path d="M12 12l4-3"/></svg>
+                  </div>
+                  <div class="hw-text">
+                    <div class="hw-title" id="hw-os">Windows</div>
+                    <div class="hw-sub" id="hw-os-sub">SYSTEM / Windows</div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Real Performance Card (Leila centerpiece) -->
+              <div class="glass-card perf-card">
+                <div class="perf-header">
+                  <div>
+                    <div class="card-kicker">Performance</div>
+                    <div class="card-sub">Medido neste PC (telemetria real dos logs em <span class="mono">D:\Games\GTA\AMD\logs</span>)</div>
+                  </div>
+                  <button class="btn-mini" id="btn-refresh-tel" title="Atualizar telemetria">Atualizar</button>
+                </div>
+
+                <div class="perf-hero-row">
+                  <div class="perf-fps-num" id="perf-fps-val">-- fps</div>
+                  <span class="perf-badge" id="perf-badge">SEM DADOS</span>
+                  <div class="perf-pills" id="perf-pills"></div>
+                </div>
+
+                <div class="perf-meter">
+                  <div class="perf-bar">
+                    <div class="perf-marker" id="perf-marker" style="left: 5%"></div>
+                  </div>
+                  <div class="perf-scale">
+                    <span>0</span><span>15</span><span>30</span><span>45</span><span>60+</span>
+                  </div>
+                </div>
+
+                <div class="perf-detail" id="perf-detail">Rode o jogo uma vez para medir FPS, 1% low e VRAM reais.</div>
+
+                <div class="perf-cta-row">
+                  <button class="btn-coral" id="btn-apply-recommended">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z"/></svg>
+                    <span>Usar preset recomendado</span>
+                  </button>
+                  <div class="perf-cta-hint">Low (1024px) · Series S · 1080p · FSR 3 Performance + FSR 3 FG · PC Keys</div>
+                </div>
+              </div>
+
+              <!-- Bottom 2 columns: Notes + Recent Sessions -->
+              <div class="two-col">
+                <div class="glass-card">
+                  <div class="card-kicker">Notas do seu PC</div>
+                  <ul class="notes-list" id="pc-notes-list"></ul>
+                </div>
+
+                <div class="glass-card">
+                  <div class="card-kicker">Sessões recentes</div>
+                  <div class="sessions-list" id="recent-sessions-list"></div>
+                </div>
+              </div>
+            </div>
+
+            <!-- SUBTAB: DISPLAY -->
+            <div class="subtab" id="subtab-display">
+              <div class="glass-card settings-card">
+                <div class="card-kicker">Tela &amp; Perfil de Console</div>
+
+                <div class="setting-row">
+                  <div>
+                    <div class="setting-name">Resolução de Saída</div>
+                    <div class="setting-help"><strong>1080p</strong> é o modo nativo do Series S com FSR 3 PC. <strong>936p</strong> e <strong>720p</strong> reduzem carga de GPU nativamente.</div>
+                  </div>
+                  <div class="seg-group" data-setting="resolution">
+                    <button class="seg-btn" data-val="720p">720p</button>
+                    <button class="seg-btn" data-val="936p">936p</button>
+                    <button class="seg-btn" data-val="1080p">1080p</button>
+                    <button class="seg-btn" data-val="1440p">1440p</button>
+                    <button class="seg-btn" data-val="Auto">Auto</button>
+                  </div>
+                </div>
+
+                <div class="divider"></div>
+
+                <div class="setting-row">
+                  <div>
+                    <div class="setting-name">Perfil do Console</div>
+                    <div class="setting-help"><strong>Series S</strong> (recomendado para 8 GB): FPS mais estável, menos VRAM e física de danos correta.</div>
+                  </div>
+                  <div class="seg-group" data-setting="console">
+                    <button class="seg-btn" data-val="Series S">Series S</button>
+                    <button class="seg-btn" data-val="Series X">Series X</button>
+                    <button class="seg-btn" data-val="Auto">Auto</button>
+                  </div>
+                </div>
+
+                <div class="divider"></div>
+
+                <div class="setting-row">
+                  <div>
+                    <div class="setting-name">Modo de Janela</div>
+                    <div class="setting-help"><strong>Borderless</strong> entrega tela cheia sem bordas com melhor entrega de quadros e FG estável.</div>
+                  </div>
+                  <div class="seg-group" data-setting="window">
+                    <button class="seg-btn" data-val="Borderless">Borderless</button>
+                    <button class="seg-btn" data-val="Windowed">Windowed</button>
+                  </div>
+                </div>
+
+                <div class="divider"></div>
+
+                <div class="setting-row">
+                  <div>
+                    <div class="setting-name">Taxa de Quadros</div>
+                    <div class="setting-help"><strong>Locked 30</strong> mantém pacing constante (60 FPS fluidos com FSR 3 FG).</div>
+                  </div>
+                  <div class="seg-group" data-setting="frameRate">
+                    <button class="seg-btn" data-val="Locked 30">Locked 30</button>
+                    <button class="seg-btn" data-val="Uncapped (unstable)">Uncapped</button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="glass-card settings-card">
+                <div class="card-kicker">AMD FidelityFX Upscaler &amp; Frame Generation</div>
+
+                <div class="setting-row">
+                  <div>
+                    <div class="setting-name">Upscaler PC</div>
+                    <div class="setting-help"><strong>FSR 3</strong> é o mais rápido na RX 6600 (RDNA2) e necessário para ativar Frame Generation.</div>
+                  </div>
+                  <div class="seg-group" data-setting="upscaler">
+                    <button class="seg-btn" data-val="FSR 3">FSR 3</button>
+                    <button class="seg-btn" data-val="FSR 4">FSR 4</button>
+                    <button class="seg-btn" data-val="Auto">Auto</button>
+                    <button class="seg-btn" data-val="Off">Off</button>
+                  </div>
+                </div>
+
+                <div class="divider"></div>
+
+                <div class="setting-row">
+                  <div>
+                    <div class="setting-name">Qualidade do Upscaler</div>
+                    <div class="setting-help">Define a escala interna de renderização (<span class="mono">0.5</span> Performance, <span class="mono">0.588</span> Balanced, nativo Quality).</div>
+                  </div>
+                  <div class="seg-group" data-setting="upscaleQuality">
+                    <button class="seg-btn" data-val="Performance">Performance</button>
+                    <button class="seg-btn" data-val="Balanced">Balanced</button>
+                    <button class="seg-btn" data-val="Quality">Quality</button>
+                  </div>
+                </div>
+
+                <div class="divider"></div>
+
+                <div class="setting-row">
+                  <div>
+                    <div class="setting-name">Frame Generation</div>
+                    <div class="setting-help"><strong>FSR 3 FG</strong> dobra a fluidez visual (ex: 30 reais → 60 exibidos) sem pesar na CPU.</div>
+                  </div>
+                  <div class="seg-group" data-setting="frameGen">
+                    <button class="seg-btn" data-val="Off">Off</button>
+                    <button class="seg-btn" data-val="FSR 3 FG">FSR 3 FG</button>
+                    <button class="seg-btn" data-val="FSR 4 FG">FSR 4 FG</button>
+                    <button class="seg-btn" data-val="Auto">Auto</button>
+                  </div>
+                </div>
+
+                <div class="divider"></div>
+
+                <div class="setting-row">
+                  <div>
+                    <div class="setting-name">Overlay F3 ao Iniciar</div>
+                    <div class="setting-help">Mostra FPS, VRAM, Shared RAM e FSR no canto superior (sempre alternável com F3 no jogo).</div>
+                  </div>
+                  <div class="seg-group" data-setting="overlay">
+                    <button class="seg-btn" data-val="On">On</button>
+                    <button class="seg-btn" data-val="Off">Off</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- SUBTAB: WORLD & SHADOWS -->
+            <div class="subtab" id="subtab-world">
+              <div class="glass-card settings-card">
+                <div class="card-kicker">Memória de Texturas &amp; Tier</div>
+
+                <div class="setting-row">
+                  <div>
+                    <div class="setting-name">Qualidade (Política de VRAM)</div>
+                    <div class="setting-help"><strong>Low (Tuned 8 GB)</strong> usa texturas nítidas de <strong>1024 px</strong> com empacotamento 4 KB (<span class="mono">POOL_SMALL=1</span>) abaixo de 6.6 GB VRAM.</div>
+                  </div>
+                  <div class="seg-group" data-setting="quality">
+                    <button class="seg-btn" data-val="Low">Low</button>
+                    <button class="seg-btn" data-val="Medium">Medium</button>
+                    <button class="seg-btn" data-val="High">High</button>
+                    <button class="seg-btn" data-val="Auto">Auto</button>
+                  </div>
+                </div>
+
+                <div class="divider"></div>
+
+                <div class="setting-row">
+                  <div>
+                    <div class="setting-name">Modo Performance (512 px)</div>
+                    <div class="setting-help">Reduz texturas para 512 px caso queira folga máxima de VRAM em cenas muito pesadas. Deixe <strong>Off</strong> para manter 1024 px.</div>
+                  </div>
+                  <div class="seg-group" data-setting="performance">
+                    <button class="seg-btn" data-val="Off">Off</button>
+                    <button class="seg-btn" data-val="On">On</button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="glass-card settings-card">
+                <div class="card-kicker">Switches de Engine (Build 1.0.2.1 · PR #3817)</div>
+
+                <div class="setting-row">
+                  <div>
+                    <div class="setting-name">Resolução das Sombras (<span class="mono">VICTORY_LOW_SHADOWS</span>)</div>
+                    <div class="setting-help">Sobrescreve o atlas de sombras na memória do jogo. <strong>1024px/1280px</strong> aliviam a GPU na cidade.</div>
+                  </div>
+                  <select class="select-dark" data-select="shadows">
+                    <option value="Default">Default (Padrão do jogo)</option>
+                    <option value="1024px (faster)">1024px (Mais FPS)</option>
+                    <option value="1280px (low)">1280px (Leve)</option>
+                    <option value="1536px (med)">1536px (Médio)</option>
+                    <option value="2048px (high)">2048px (Nítido)</option>
+                  </select>
+                </div>
+
+                <div class="divider"></div>
+
+                <div class="setting-row">
+                  <div>
+                    <div class="setting-name">Distância de Detalhe do Mundo (<span class="mono">VICTORY_LOD_SCALE</span>)</div>
+                    <div class="setting-help">Reduz draw calls em áreas densas de Vice City. <strong>0.75</strong> é um bom equilíbrio sem pop-in exagerado.</div>
+                  </div>
+                  <select class="select-dark" data-select="lodScale">
+                    <option value="Default">Default (Padrão Series S)</option>
+                    <option value="0.75 (balanced)">0.75 (Equilibrado)</option>
+                    <option value="0.5 (faster)">0.50 (Mais FPS)</option>
+                    <option value="0.35 (light)">0.35 (Ultra leve)</option>
+                  </select>
+                </div>
+
+                <div class="divider"></div>
+
+                <div class="setting-row">
+                  <div>
+                    <div class="setting-name">Culling de Objetos Pequenos (<span class="mono">VICTORY_SMALL_CULL</span>)</div>
+                    <div class="setting-help">Oculta objetos minúsculos distantes mais cedo para diminuir draw calls na CPU/GPU.</div>
+                  </div>
+                  <div class="seg-group" data-setting="smallCull">
+                    <button class="seg-btn" data-val="Default">Default</button>
+                    <button class="seg-btn" data-val="1.5">1.5x</button>
+                    <button class="seg-btn" data-val="2.0">2.0x</button>
+                    <button class="seg-btn" data-val="3.0">3.0x</button>
+                  </div>
+                </div>
+
+                <div class="divider"></div>
+
+                <div class="setting-row">
+                  <div>
+                    <div class="setting-name">LOD Bias de Veículos (<span class="mono">VICTORY_VEHICLE_LOD_BIAS</span>)</div>
+                    <div class="setting-help">Simplifica geometria de carros distantes em avenidas movimentadas.</div>
+                  </div>
+                  <div class="seg-group" data-setting="vehicleLodBias">
+                    <button class="seg-btn" data-val="Default">Default</button>
+                    <button class="seg-btn" data-val="0.5">0.5</button>
+                    <button class="seg-btn" data-val="1.0">1.0</button>
+                  </div>
+                </div>
+
+                <div class="divider"></div>
+
+                <div class="setting-row">
+                  <div>
+                    <div class="setting-name">Ray Tracing</div>
+                    <div class="setting-help">Mantenha <strong>Off</strong> na RX 6600; modo Software pesa bastante na CPU/GPU.</div>
+                  </div>
+                  <div class="seg-group" data-setting="rayTracing">
+                    <button class="seg-btn" data-val="Off">Off</button>
+                    <button class="seg-btn" data-val="Software">Software</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- SUBTAB: LIGHTING & EFFECTS -->
+            <div class="subtab" id="subtab-effects">
+              <div class="glass-card settings-card">
+                <div class="card-kicker">Iluminação Ambiente &amp; Atmosfera</div>
+
+                <div class="setting-row">
+                  <div>
+                    <div class="setting-name">Perfil de Iluminação</div>
+                    <div class="setting-help"><strong>Balanced Bright (Jeff)</strong> aplica <span class="mono">AMBIENT=1.25 / AIR=0.6 / SHADE=0.7,0.5</span> para eliminar sombras pretas sem estourar o céu.</div>
+                  </div>
+                  <div class="seg-group" data-setting="lighting">
+                    <button class="seg-btn" data-val="Balanced Bright">Balanced Bright (Jeff)</button>
+                    <button class="seg-btn" data-val="Stock">Stock (Padrão)</button>
+                  </div>
+                </div>
+
+                <div class="divider"></div>
+
+                <div class="setting-row">
+                  <div>
+                    <div class="setting-name">Ultrawide (21:9 / 32:9)</div>
+                    <div class="setting-help">Ative apenas em monitores ultrawide; em 16:9 mantenha <strong>Off</strong> para preservar PC FSR e Frame Gen.</div>
+                  </div>
+                  <div class="seg-group" data-setting="ultrawide">
+                    <button class="seg-btn" data-val="Off">Off</button>
+                    <button class="seg-btn" data-val="Auto">Auto</button>
+                  </div>
+                </div>
+
+                <div class="info-banner">
+                  <strong>Dica técnica:</strong> <span class="mono">VICTORY_LOW_VOLUMETRIC</span> foi mantido desligado de propósito — na build 1.0.2.1 ele causa chão preto em ambientes internos.
+                </div>
+              </div>
+            </div>
+
+            <!-- SUBTAB: ENGINE & BUILD -->
+            <div class="subtab" id="subtab-engine">
+              <div class="glass-card settings-card">
+                <div class="card-kicker">Executável &amp; Inicialização</div>
+
+                <div class="setting-row">
+                  <div>
+                    <div class="setting-name">Binário do Emulador</div>
+                    <div class="setting-help"><strong>Custom Native</strong> usa nossa compilação AVX2 com PC Keys + Engine Switches. <strong>Stock</strong> usa o original como fallback.</div>
+                  </div>
+                  <div class="seg-group" data-setting="binary">
+                    <button class="seg-btn" data-val="Custom Native">Custom Native (Jeff)</button>
+                    <button class="seg-btn" data-val="Stock">Stock (AMD)</button>
+                  </div>
+                </div>
+
+                <div class="divider"></div>
+
+                <div class="setting-row">
+                  <div>
+                    <div class="setting-name">Pular Vídeo de Introdução (<span class="mono">VICTORY_SKIP_INTRO</span>)</div>
+                    <div class="setting-help">Acelera os vídeos iniciais de logo para entrar ~15s mais rápido. Cutscenes da história rodam normalmente.</div>
+                  </div>
+                  <div class="seg-group" data-setting="skipIntro">
+                    <button class="seg-btn" data-val="On">On</button>
+                    <button class="seg-btn" data-val="Off">Off</button>
+                  </div>
+                </div>
+
+                <div class="divider"></div>
+
+                <div class="setting-row">
+                  <div>
+                    <div class="setting-name">Pré-compilar Shaders Antes de Jogar</div>
+                    <div class="setting-help">Verifica e compila novos shaders/pipelines (~1s quando já pronto) dentro da própria interface antes de abrir o jogo.</div>
+                  </div>
+                  <div class="seg-group" data-setting="precompile">
+                    <button class="seg-btn" data-val="On">On</button>
+                    <button class="seg-btn" data-val="Off">Off</button>
+                  </div>
+                </div>
+
+                <div class="divider"></div>
+
+                <div class="setting-col">
+                  <div class="setting-name">Pasta do Jogo (<span class="mono">game_scarlett_master.exe</span>)</div>
+                  <div class="input-row">
+                    <input type="text" class="input-dark mono" id="input-game-dir" readonly />
+                    <button class="btn-glass" id="btn-pick-gamedir">Selecionar Pasta</button>
+                  </div>
+                </div>
+
+                <div class="divider"></div>
+
+                <div class="setting-col">
+                  <div class="setting-name">Switches Avançados (opcional · separados por <span class="mono">;</span>)</div>
+                  <div class="setting-help">Ex: <span class="mono">VICTORY_MOUSE_SENS=1.2; VICTORY_LOD_SCALE=0.75</span></div>
+                  <div class="input-row">
+                    <input type="text" class="input-dark mono" id="input-extra" placeholder="KEY=valor; KEY2=valor2" />
+                    <button class="btn-glass" id="btn-save-extra">Aplicar</button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="glass-card settings-card">
+                <div class="perf-header">
+                  <div class="card-kicker">Preview das Variáveis de Ambiente (<span id="env-count">0</span>)</div>
+                  <button class="btn-mini" id="btn-toggle-env">Mostrar / Ocultar</button>
+                </div>
+                <pre class="env-preview hidden" id="env-preview"></pre>
+              </div>
+            </div>
+
+            <!-- SUBTAB: ABOUT -->
+            <div class="subtab" id="subtab-about">
+              <div class="glass-card settings-card">
+                <div class="about-head">
+                  <div class="about-badge">VI</div>
+                  <div>
+                    <div class="about-title">VIctory Jeff Launcher</div>
+                    <div class="about-sub" id="about-version">Native Rust + WebView2 · Build customizada para AMD RX 6600</div>
+                  </div>
+                </div>
+                <div class="divider"></div>
+                <ul class="notes-list">
+                  <li>Baseado no <strong>VIctory AMD (v2026.11.30.8)</strong> compilado nativamente com <span class="mono">-C target-cpu=native</span> para i5-12600K.</li>
+                  <li>Portado <strong>PC Keyboard &amp; Mouse Button Prompts</strong> (<span class="mono">VICTORY_PROMPTS=keys</span>) via Scaleform GFx in-memory hook.</li>
+                  <li>Portado <strong>Engine Graphics Switches</strong> (PR #3817): sombras, LOD de mundo, culling de objetos pequenos e LOD de veículos.</li>
+                  <li>Calibrado para <strong>RX 6600 8 GB + 32 GB RAM</strong>: <span class="mono">POOL_SMALL=1</span>, <span class="mono">WINDOW_TAILS=1</span>, <span class="mono">TEXTURE_MAX=1024</span>, <span class="mono">PIPELINE_WAIT_MS=32</span>.</li>
+                  <li><strong>Proteção automática AMD HKIDs</strong>: limpa entradas órfãs de <span class="mono">HKCU\Software\AMD\HKIDs</span> para o Snipping Tool nunca travar.</li>
+                  <li>100% compatível com <span class="mono" id="about-ini-path">D:\Games\GTA\AMD\victory.ini</span>.</li>
+                </ul>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ================= VIEW: TOOLS ================= -->
+      <section class="view" id="view-tools">
+        <div class="page-scroll">
+          <div class="page-header">
+            <div>
+              <h2 class="page-title">Ferramentas &amp; Manutenção</h2>
+              <p class="page-desc">Aquecimento de shaders integrado, limpeza do bug de print da AMD, gerenciamento de saves e logs.</p>
+            </div>
+          </div>
+
+          <!-- Live Shader Console Card -->
+          <div class="glass-card tools-prep-card">
+            <div class="perf-header">
+              <div>
+                <div class="card-kicker">Aquecedor de Shaders &amp; Pipelines (Integrado)</div>
+                <div class="card-sub" id="tools-cache-meta">Cache atual: calculando...</div>
+              </div>
+              <div class="btn-row">
+                <button class="btn-coral" id="btn-tools-warm">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/></svg>
+                  <span>Rodar Warm Shaders</span>
+                </button>
+                <button class="btn-glass danger hidden" id="btn-tools-cancel">Cancelar</button>
+              </div>
+            </div>
+            <div class="prep-track mt-12">
+              <div class="prep-fill" id="tools-prep-fill" style="width: 0%"></div>
+            </div>
+            <div class="prep-console" id="tools-prep-log">Pronto. Clique em "Rodar Warm Shaders" para traduzir shaders e compilar pipelines sem abrir janela preta.</div>
+          </div>
+
+          <div class="tools-grid">
+            <!-- AMD HKIDs Print Fix -->
+            <div class="glass-card tool-card">
+              <div class="tool-head">
+                <div class="tool-icon coral">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="M9 12l2 2 4-4"/></svg>
+                </div>
+                <span class="pill-tag emerald" id="hkid-pill">0 órfãs</span>
+              </div>
+              <div class="tool-title">Corrigir Bug de Print (AMD HKIDs)</div>
+              <div class="tool-desc">Remove entradas acumuladas de <span class="mono">*victory.exe</span> em <span class="mono">HKCU\Software\AMD\HKIDs</span> e reinicia o Snipping Tool se travado.</div>
+              <button class="btn-glass full" id="btn-clean-hkids">Limpar HKIDs &amp; Destravar Print</button>
+            </div>
+
+            <!-- Import Save -->
+            <div class="glass-card tool-card">
+              <div class="tool-head">
+                <div class="tool-icon">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                </div>
+                <span class="pill-tag" id="save-pill">Saves</span>
+              </div>
+              <div class="tool-title">Importar Save (.zip)</div>
+              <div class="tool-desc">Importa pacotes de save (<span class="mono">SARC...~</span>) fazendo backup automático do seu slot anterior em <span class="mono">data\save-backup-*</span>.</div>
+              <button class="btn-glass full" id="btn-import-save">Selecionar Arquivo .zip</button>
+            </div>
+
+            <!-- Reset Shader Cache -->
+            <div class="glass-card tool-card">
+              <div class="tool-head">
+                <div class="tool-icon warn">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/></svg>
+                </div>
+                <span class="pill-tag">Seguro</span>
+              </div>
+              <div class="tool-title">Resetar Cache de Shaders</div>
+              <div class="tool-desc">Move a pasta <span class="mono">cache</span> atual para <span class="mono">cache-old-*</span> (não deleta) caso apareçam artefatos após update de driver AMD.</div>
+              <button class="btn-glass full" id="btn-reset-shaders">Mover Cache para Backup</button>
+            </div>
+
+            <!-- Quick Folders -->
+            <div class="glass-card tool-card">
+              <div class="tool-head">
+                <div class="tool-icon">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+                </div>
+                <span class="pill-tag">Atalhos</span>
+              </div>
+              <div class="tool-title">Pastas &amp; Arquivos</div>
+              <div class="tool-desc">Acesso rápido aos logs de telemetria, saves, configuração e repositório customizado.</div>
+              <div class="folder-btns">
+                <button class="btn-mini" data-open="logs">Logs</button>
+                <button class="btn-mini" data-open="saves">Saves</button>
+                <button class="btn-mini" data-open="root">Runtime</button>
+                <button class="btn-mini" data-open="custom">Fork Jeff</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Toast notifications -->
+  <div class="toast-stack" id="toast-stack"></div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

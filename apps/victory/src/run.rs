@@ -331,6 +331,31 @@ pub fn run(
         // SAFETY: the image stays mapped, and nothing of it has run yet.
         unsafe { victory_loader::write_sites::apply_asked(&image_name, image.base(), size) };
     }
+    // Keyboard key caps over the title's button pictures (VICTORY_PROMPTS=keys,
+    // after Marvisak/VIctory#3433 + R27-Teclas-01), for build 1.0.2.1.
+    #[cfg(windows)]
+    if execute
+        && std::env::var("VICTORY_PROMPTS")
+            .is_ok_and(|v| v.trim().eq_ignore_ascii_case("keys"))
+    {
+        const SERIES_1_0_2_1: &str =
+            "b99f876b74d4a77f03af5f878223b27bd647b5c35a79d5decd9f716504239e93";
+        if hash.eq_ignore_ascii_case(SERIES_1_0_2_1) {
+            use victory_game::prompts::{CodeOffset, HookOffsets, PointerOffset};
+            let offsets = HookOffsets {
+                movie_address_builder: PointerOffset(0x62f_3388),
+                string_assign: CodeOffset(0xeb_ba60),
+            };
+            // SAFETY: the image of the build the offsets belong to is mapped and
+            // bound, and no title thread runs yet.
+            match unsafe { victory_game::prompts::hook::install(&image, offsets) } {
+                Ok(()) => println!("prompts        keyboard keys: hook placed"),
+                Err(refused) => println!("prompts        gamepad pictures: {refused}"),
+            }
+        } else {
+            println!("prompts        gamepad pictures: the keys need build 1.0.2.1");
+        }
+    }
     // Renderer port #2 (VICTORY_PORT_DESCRIPTORS=1): the title's stores of
     // descriptor records tell the layer their slots.
     #[cfg(windows)]
@@ -389,6 +414,13 @@ pub fn run(
     victory_loader::set_before_thread_shutdown(victory_hle::known_pipelines::flush);
     victory_loader::log_crashes_to(temp.with_file_name("crashes.log"));
     victory_hle::runtime::use_console_timers();
+    // Engine-level graphics settings (`VICTORY_LOW_SHADOWS`, `VICTORY_LOW_VOLUMETRIC`,
+    // `VICTORY_LOD_SCALE`, `VICTORY_SMALL_CULL`, `VICTORY_VEHICLE_LOD_BIAS`; each off
+    // unless requested), byte-verified before patching.
+    // SAFETY: the image stays mapped and nothing of it has run yet.
+    unsafe {
+        victory_loader::engine::apply_asked(image.base(), image.info().size_of_image as usize);
+    }
     #[cfg(feature = "diagnostics")]
     diagnostics(&image, &cfg);
     let late = LateDlls {

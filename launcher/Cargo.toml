@@ -1,0 +1,28 @@
+[workspace]
+
+[package]
+name = "victory-launcher"
+version = "1.0.0"
+edition = "2024"
+description = "Leila-inspired native desktop launcher for VIctory AMD (Jeff Edition)"
+
+[dependencies]
+tao = "0.38"
+wry = "0.58"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+rfd = "0.18"
+winreg = "0.56"
+sysinfo = "0.40"
+chrono = "0.4"
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Dwm",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = "symbols"

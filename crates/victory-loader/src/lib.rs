@@ -26,11 +26,15 @@ mod console_insn;
 mod crash;
 #[cfg(windows)]
 pub mod descriptor_sites;
+/// Engine-level graphics settings of the title (`VICTORY_LOD_SCALE` and others).
+pub mod engine;
 pub mod frame_rate;
 pub mod prepare;
 pub(crate) mod publish;
 pub mod resolution;
 pub mod resolve;
+/// Byte-verified, all-or-nothing patches of the title image ([`engine`]).
+pub mod site_patch;
 #[cfg(all(windows, feature = "diagnostics"))]
 mod profile;
 #[cfg(all(windows, feature = "diagnostics"))]
@@ -64,7 +68,8 @@ pub use threads::{disable_thread_calls, set_before_thread_shutdown};
 pub use thunks::{UnimplementedPolicy, unimplemented_call_count};
 #[cfg(windows)]
 pub use windows::{
-    BindReport, LoadedImage, MissingImport, WithTitleDlls, load, load_title_dll, load_title_dlls,
+    BindReport, LoadedImage, MissingImport, SlotError, WithTitleDlls, load, load_title_dll,
+    load_title_dlls,
 };
 
 /// `DLL_PROCESS_ATTACH`, for TLS callbacks.

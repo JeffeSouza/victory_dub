@@ -942,22 +942,58 @@ extern "system" fn barrier(this: This, count: u32, barriers: *const Barrier) -> 
         // SAFETY: the title passes `count` barriers.
         let barriers = unsafe { std::slice::from_raw_parts(barriers, count as usize) };
         let mut host: crate::draw::Few<Barrier, 16> = crate::draw::Few::new_with(UAV_BARRIER);
+        let mut scoped_ptrs: crate::draw::Few<usize, 16> = crate::draw::Few::new_with(0);
+        let scoped = crate::host::rec::scoped_barriers();
         let mut needs_uav = false;
+        const GENERIC_READ: u32 = 0x0ac3;
+        const BEGIN_ONLY: u32 = 1;
         for b in barriers {
             if let Some(hb) = host_barrier(list, b) {
                 host.push(hb);
-            } else if !needs_uav
-                && b.kind != 1
+            } else if b.kind != 1
                 && !b.first.is_null()
-                && crate::resource::buffer_bytes(b.first).is_some()
+                && let Some((ptr, bytes)) = crate::resource::buffer_bytes(b.first)
             {
-                needs_uav = true;
+                if scoped {
+                    if b.kind == 0 {
+                        if b.flags & BEGIN_ONLY != 0 {
+                            crate::host::rec::SCOPED_STATS[1].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                            continue;
+                        }
+                        let before = (b.second >> 32) as u32;
+                        let after = b.last as u32;
+                        if before != 0 && (before & !GENERIC_READ) == 0 && (after & !GENERIC_READ) == 0 {
+                            crate::host::rec::SCOPED_STATS[1].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                            continue;
+                        }
+                    }
+                    if let Some(shadow) = crate::shadow::peek(ptr as u64, bytes) {
+                        use windows::core::Interface;
+                        let raw = shadow.buffer.as_raw() as usize;
+                        if !scoped_ptrs.contains(&raw) {
+                            list.keep(&shadow.buffer);
+                            scoped_ptrs.push(raw);
+                            host.push(Barrier {
+                                kind: 2,
+                                flags: 0,
+                                first: raw as This,
+                                second: 0,
+                                last: 0,
+                            });
+                            crate::host::rec::SCOPED_STATS[0].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        }
+                        continue;
+                    }
+                }
+                if !needs_uav {
+                    needs_uav = true;
+                }
             }
         }
-        // Buffers have host copies, not resources the barrier can name:
-        // a barrier on one waits for every shader write before it.
+        // Buffers without a known host copy fall back to a global UAV barrier.
         if needs_uav {
             host.push(UAV_BARRIER);
+            crate::host::rec::SCOPED_STATS[2].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             #[cfg(feature = "diagnostics")]
             crate::copystat::add(crate::copystat::C::WaitsForBuffers, 1);
         }
@@ -1753,8 +1789,27 @@ extern "system" fn sync(this: This, flags: u32, control: u32, address: u64, size
                 }
                 crate::copystat::add(crate::copystat::C::WaitsForGroups, 1);
             }
-            // SAFETY: the same layout; no resource named.
-            let barrier = unsafe { std::mem::transmute::<Barrier, D3D12_RESOURCE_BARRIER>(UAV_BARRIER) };
+            crate::host::rec::SCOPED_STATS[4].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let raw_barrier = if crate::host::rec::scoped_barriers()
+                && address != 0
+                && size > 0
+                && let Some(shadow) = crate::shadow::peek(address, size)
+            {
+                use windows::core::Interface;
+                list.keep(&shadow.buffer);
+                crate::host::rec::SCOPED_STATS[5].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                Barrier {
+                    kind: 2,
+                    flags: 0,
+                    first: shadow.buffer.as_raw().cast_const().cast(),
+                    second: 0,
+                    last: 0,
+                }
+            } else {
+                UAV_BARRIER
+            };
+            // SAFETY: the same layout; borrowed live resource or null.
+            let barrier = unsafe { std::mem::transmute::<Barrier, D3D12_RESOURCE_BARRIER>(raw_barrier) };
             // SAFETY: an open list.
             unsafe { list.list.barriers(&[barrier]) };
         }
@@ -2325,6 +2380,7 @@ extern "system" fn barrier_groups(this: This, count: u32, _groups: *const u8) {
         && let Some(list) = host_list(this)
     {
         use windows::Win32::Graphics::Direct3D12::D3D12_RESOURCE_BARRIER;
+        crate::host::rec::SCOPED_STATS[3].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         with_state(this, |_, state| state.fence());
         // SAFETY: the same layout; no resource named.
         let barrier = unsafe { std::mem::transmute::<Barrier, D3D12_RESOURCE_BARRIER>(UAV_BARRIER) };

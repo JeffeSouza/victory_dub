@@ -757,6 +757,11 @@ fn record_dispatch(
         // SAFETY: a live texture.
         unsafe { t.GetDesc() }.Format.0
     }).collect::<Vec<_>>(), "FidelityFX: first upscaling, host formats of its textures");
+    if let Some(sharp) = fsr_sharpness() {
+        dispatch.settings[0] = 1;
+        dispatch.settings[1] = sharp.to_bits();
+        once!(info, sharpness = sharp, "FidelityFX: RCAS sharpening override active (VICTORY_FSR_SHARP)");
+    }
     dispatch.list = list.commands().as_raw();
     // SAFETY: the PC dispatch on host objects. The context is live and locked.
     let code = unsafe { (host.dispatch)(context, &raw mut dispatch.header) };
@@ -819,6 +824,23 @@ fn record_dispatch(
     code
 }
 
+/// Optional FSR 3.1 RCAS sharpening override (`VICTORY_FSR_SHARP`, 0.0..=1.0).
+/// Unset or <= 0 leaves the title's own sharpening setting untouched.
+fn parse_fsr_sharpness(raw: &str) -> Option<f32> {
+    let val = raw.trim().parse::<f32>().ok()?;
+    (val.is_finite() && val > 0.0).then(|| val.clamp(0.0, 1.0))
+}
+
+fn fsr_sharpness() -> Option<f32> {
+    static SHARP: std::sync::OnceLock<Option<f32>> = std::sync::OnceLock::new();
+    *SHARP.get_or_init(|| {
+        std::env::var("VICTORY_FSR_SHARP")
+            .ok()
+            .as_deref()
+            .and_then(parse_fsr_sharpness)
+    })
+}
+
 /// What frame generation needs of an upscaling: `settings` in the order of
 /// `ffxDispatchDescUpscale` after the sizes (sharpening, sharpness, frame
 /// time, pre-exposure, reset, camera near/far/fov/scale, flags) and its
@@ -856,6 +878,15 @@ pub(crate) fn module() -> HleModule {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parses_fsr_sharpness_values() {
+        assert_eq!(parse_fsr_sharpness(""), None);
+        assert_eq!(parse_fsr_sharpness("0"), None);
+        assert_eq!(parse_fsr_sharpness("-0.2"), None);
+        assert_eq!(parse_fsr_sharpness("0.5"), Some(0.5));
+        assert_eq!(parse_fsr_sharpness("1.5"), Some(1.0));
+    }
 
     #[test]
     fn validates_logical_rectangles_against_the_current_context() {

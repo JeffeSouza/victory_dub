@@ -394,7 +394,7 @@
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z"/></svg>
                     <span>Usar preset recomendado</span>
                   </button>
-                  <div class="perf-cta-hint">Low (1024px) · 936p · FSR 3 Balanced · FG Off (zero input lag) · Near Balanced · 1024px Sombras · Mouse 3.0x</div>
+                  <div class="perf-cta-hint">Low (1024px) · 1080p Nativo · FSR 3 Balanced + RCAS 0.5 · FG Off · Near Balanced (LOD 0.8) · Scoped Barriers · Heap Recheck Off</div>
                 </div>
               </div>
 
@@ -506,6 +506,22 @@
 
                 <div class="setting-row">
                   <div>
+                    <div class="setting-name">Nitidez FSR 3 RCAS (<span class="mono">VICTORY_FSR_SHARP</span>)</div>
+                    <div class="setting-help">Aplica nitidez nativa dentro do próprio passe do FSR 3.1 (zero custo extra). Use <strong>0.5</strong> com RIS desligado ou <strong>Off</strong> se preferir usar RIS no Adrenalin.</div>
+                  </div>
+                  <div class="seg-group" data-setting="fsrSharp">
+                    <button class="seg-btn" data-val="Off">Off</button>
+                    <button class="seg-btn" data-val="0.3">0.3</button>
+                    <button class="seg-btn" data-val="0.5">0.5</button>
+                    <button class="seg-btn" data-val="0.7">0.7</button>
+                    <button class="seg-btn" data-val="0.9">0.9</button>
+                  </div>
+                </div>
+
+                <div class="divider"></div>
+
+                <div class="setting-row">
+                  <div>
                     <div class="setting-name">Frame Generation</div>
                     <div class="setting-help"><strong>FSR 3 FG</strong> dobra a fluidez visual (ex: 30 reais → 60 exibidos) sem pesar na CPU.</div>
                   </div>
@@ -572,7 +588,7 @@
                     <div class="setting-name">Modo Near Culling (<span class="mono">VICTORY_NEAR_*</span>)</div>
                     <div class="setting-help">
                       <strong>Smart</strong>: corta lâmpadas com sombra (12→4), sombra do sol a 100 m e objetos atrás da câmera (zero perda visual na frente).
-                      <strong>Balanced</strong>: + limite 300 m / água 500 m / LOD 0.5 (forte ganho de FPS na cidade).
+                      <strong>Balanced</strong>: + limite 300 m / água 500 m mantendo LOD próximo nítido (0.8, troncos e detalhes próximos preservados).
                       <strong>Aggressive</strong>: limite 150 m / água 200 m / LOD 0.3 (FPS máximo sem FG).
                     </div>
                   </div>
@@ -782,8 +798,34 @@
 
                 <div class="setting-row">
                   <div>
+                    <div class="setting-name">Barreiras D3D12 Escopadas (<span class="mono">VICTORY_SCOPED_BARRIERS</span>)</div>
+                    <div class="setting-help">Wave 2: substitui <span class="mono">UAV(NULL)</span> globais por barreiras por recurso e elimina transições read-only, aliviando <span class="mono">Compute 0 = 100%</span> na RX 6600.</div>
+                  </div>
+                  <div class="seg-group" data-setting="scopedBarriers">
+                    <button class="seg-btn" data-val="On">On</button>
+                    <button class="seg-btn" data-val="Off">Off</button>
+                  </div>
+                </div>
+
+                <div class="divider"></div>
+
+                <div class="setting-row">
+                  <div>
+                    <div class="setting-name">Re-checagem de Texturas no Heap (<span class="mono">VICTORY_HEAP_RECHECK</span>)</div>
+                    <div class="setting-help"><strong>Off</strong> (recomendado Wave 2) elimina ~250 re-uploads inúteis de textura por frame na CPU quando o orçamento de VRAM está preenchido.</div>
+                  </div>
+                  <div class="seg-group" data-setting="heapRecheck">
+                    <button class="seg-btn" data-val="Off">Off</button>
+                    <button class="seg-btn" data-val="On">On</button>
+                  </div>
+                </div>
+
+                <div class="divider"></div>
+
+                <div class="setting-row">
+                  <div>
                     <div class="setting-name">GPU Timestamps Profiling (<span class="mono">VICTORY_CARD_SPANS</span>)</div>
-                    <div class="setting-help">Mede tempo real da RX 6600 no log para nossa pesquisa Wave 2 de otimização de shaders e barreiras D3D12.</div>
+                    <div class="setting-help">Wave 2: agora ativo também em builds release — mede o tempo real de hardware da RX 6600 no log (custo quase zero).</div>
                   </div>
                   <div class="seg-group" data-setting="gpuProfile">
                     <button class="seg-btn" data-val="Off">Off</button>
@@ -835,6 +877,7 @@
                 <div class="divider"></div>
                 <ul class="notes-list">
                   <li>Baseado no <strong>VIctory AMD (v2026.11.30.8)</strong> compilado nativamente com <span class="mono">-C target-cpu=native</span> para i5-12600K.</li>
+                  <li><strong>Wave 2 (Barreiras D3D12 + CPU + Nitidez RCAS)</strong>: <span class="mono">VICTORY_SCOPED_BARRIERS=1</span> (barreiras UAV por buffer + eliminação de read-only + Enhanced Global Compute barrier), <span class="mono">VICTORY_FSR_SHARP</span> (RCAS nativo no FSR 3.1), <span class="mono">THIN_THREADS=8</span> / <span class="mono">LAND_THREADS=4</span> / <span class="mono">HEAP_RECHECK=0</span> / <span class="mono">WIDE_SPIN=0</span> e <span class="mono">CARD_SPANS</span> no release.</li>
                   <li><strong>Wave 1 (RDNA2 Performance Rewrite)</strong>: portado <span class="mono">VIctory-AMD-4K</span> (cache lock-free <span class="mono">ListViews</span> 65k slots, <span class="mono">RAW_MOVE_AMD=1</span>, <span class="mono">NULL_COPIED=1</span>, <span class="mono">PORT_CBV_SHADOW=2</span> com bitmap de páginas 64 KB, <span class="mono">TEXBACK_ASYNC=1</span> + pool de readback, eviction sem trava global e LTO fat).</li>
                   <li><strong>Wave 1 (Near Culling &amp; Estabilidade)</strong>: portado <span class="mono">VIctory-Near</span> (<span class="mono">VICTORY_NEAR_*</span>: 4 lâmpadas, sombra do sol 100 m, culling atrás da câmera/alcance/água), proteção anti-watchdog 30 s, áudio XMA via <strong>Windows MMCSS Pro Audio</strong> e tecla <span class="mono">F4</span> para ressincronizar controles.</li>
                   <li>Portado <strong>PC Keyboard &amp; Mouse Button Prompts</strong> (<span class="mono">VICTORY_PROMPTS=keys</span>) via Scaleform GFx in-memory hook.</li>

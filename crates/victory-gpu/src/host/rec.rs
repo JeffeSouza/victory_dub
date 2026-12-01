@@ -36,9 +36,23 @@ struct Held(Vec<D3D12_RESOURCE_BARRIER>);
 // SAFETY: borrowed interface pointers of free-threaded objects.
 unsafe impl Send for Held {}
 
+/// Whether scoped D3D12 UAV barriers & read-to-read buffer barrier elision
+/// are active (`VICTORY_SCOPED_BARRIERS`, on unless `0`). Replaces global
+/// `UAV(NULL)` full-GPU pipeline flushes with resource-scoped UAV barriers
+/// whenever the target host buffer is known.
+pub(crate) fn scoped_barriers() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("VICTORY_SCOPED_BARRIERS").is_none_or(|v| v != "0"))
+}
+
 /// Since the last frame-rate line: barrier calls asked for while held, and
 /// calls made of them.
 pub(crate) static STATS: [std::sync::atomic::AtomicU64; 2] = [const { std::sync::atomic::AtomicU64::new(0) }; 2];
+
+/// Breakdown of scoped/elided UAV barriers since the last frame-rate line:
+/// `[0] scoped_buf_uav`, `[1] skipped_read_buf`, `[2] global_uav_fallback`,
+/// `[3] barrier_groups`, `[4] pipeline_sync`, `[5] pipeline_sync_scoped`.
+pub(crate) static SCOPED_STATS: [std::sync::atomic::AtomicU64; 6] = [const { std::sync::atomic::AtomicU64::new(0) }; 6];
 
 pub(crate) struct Rec {
     list: ID3D12GraphicsCommandList,
@@ -130,6 +144,14 @@ pub(crate) fn line(frames: f64) {
     if asked > 0.0 {
         tracing::info!(
             "barrier calls per frame (VICTORY_JOIN_BARRIERS): {asked:.0} asked for, {made:.0} made of them"
+        );
+    }
+    let [scoped, skipped, fallback, groups, syncs, sync_scoped] =
+        [0, 1, 2, 3, 4, 5].map(|i| SCOPED_STATS[i].swap(0, Relaxed) as f64 / frames);
+    if scoped + skipped + fallback + groups + syncs > 0.0 {
+        tracing::info!(
+            "scoped barriers per frame (VICTORY_SCOPED_BARRIERS={}): {scoped:.0} scoped buf UAV, {skipped:.0} read-only skipped, {fallback:.0} global fallback, {groups:.0} enhanced groups, {syncs:.0} pipeline syncs ({sync_scoped:.0} scoped)",
+            u8::from(scoped_barriers())
         );
     }
 }

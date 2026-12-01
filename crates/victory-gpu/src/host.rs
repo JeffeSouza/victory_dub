@@ -4704,7 +4704,6 @@ pub(crate) mod rec;
 mod send;
 mod upq;
 pub(crate) use send::{goes_as_words, words_under};
-#[cfg(feature = "diagnostics")]
 pub(crate) mod spans;
 mod torn;
 #[cfg(feature = "diagnostics")]
@@ -5681,15 +5680,43 @@ impl Host {
                     list.Reset(allocator, None)?;
                     // What the submission's shaders wrote, first.
                     crate::phase2_prof::inc(crate::phase2_prof::c::COM_BARRIER);
-                    list.ResourceBarrier(&[D3D12_RESOURCE_BARRIER {
-                        Type: D3D12_RESOURCE_BARRIER_TYPE_UAV,
-                        Flags: D3D12_RESOURCE_BARRIER_FLAG_NONE,
-                        Anonymous: D3D12_RESOURCE_BARRIER_0 {
-                            UAV: std::mem::ManuallyDrop::new(D3D12_RESOURCE_UAV_BARRIER {
-                                pResource: std::mem::ManuallyDrop::new(None),
-                            }),
-                        },
-                    }]);
+                    if rec::scoped_barriers() {
+                        let mut seen = Vec::new();
+                        let mut uavs = Vec::new();
+                        for r in plan.ranges.iter().filter(|r| r.compared) {
+                            let raw = r.shadow.buffer.as_raw() as usize;
+                            if !seen.contains(&raw) {
+                                seen.push(raw);
+                                uavs.push(D3D12_RESOURCE_BARRIER {
+                                    Type: D3D12_RESOURCE_BARRIER_TYPE_UAV,
+                                    Flags: D3D12_RESOURCE_BARRIER_FLAG_NONE,
+                                    Anonymous: D3D12_RESOURCE_BARRIER_0 {
+                                        UAV: std::mem::ManuallyDrop::new(D3D12_RESOURCE_UAV_BARRIER {
+                                            pResource: std::mem::ManuallyDrop::new(Some(r.shadow.buffer.clone())),
+                                        }),
+                                    },
+                                });
+                            }
+                        }
+                        if !uavs.is_empty() {
+                            list.ResourceBarrier(&uavs);
+                            for u in uavs {
+                                drop(std::mem::ManuallyDrop::into_inner(
+                                    std::mem::ManuallyDrop::into_inner(u.Anonymous.UAV).pResource,
+                                ));
+                            }
+                        }
+                    } else {
+                        list.ResourceBarrier(&[D3D12_RESOURCE_BARRIER {
+                            Type: D3D12_RESOURCE_BARRIER_TYPE_UAV,
+                            Flags: D3D12_RESOURCE_BARRIER_FLAG_NONE,
+                            Anonymous: D3D12_RESOURCE_BARRIER_0 {
+                                UAV: std::mem::ManuallyDrop::new(D3D12_RESOURCE_UAV_BARRIER {
+                                    pResource: std::mem::ManuallyDrop::new(None),
+                                }),
+                            },
+                        }]);
+                    }
                     list.SetComputeRootSignature(&work.root);
                     list.SetPipelineState(&work.pso);
                     list.SetComputeRootUnorderedAccessView(3, work.differs.0.GetGPUVirtualAddress());
@@ -7182,7 +7209,6 @@ impl Host {
         let sending = crate::timeline::ticks();
         if late {
             *submitted += 1;
-            #[cfg(feature = "diagnostics")]
             if let Some([front, behind]) = self.span_lists() {
                 lists.insert(0, Some(front));
                 lists.push(Some(behind));
@@ -11178,7 +11204,6 @@ impl Meter {
             card_clock_line(frames, ms);
             upq::line(frames);
             rec::line(frames);
-            #[cfg(feature = "diagnostics")]
             spans::line(frames);
             crate::shadow::back_line(frames);
             #[cfg(feature = "diagnostics")]

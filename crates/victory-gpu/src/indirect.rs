@@ -550,10 +550,14 @@ fn record_clamp_as(
             D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT,
         ),
     ];
-    let skip = usize::from(!waits);
+    let skip_first = usize::from(!waits);
+    // Transitioning `dst` out of UNORDERED_ACCESS into INDIRECT_ARGUMENT already
+    // guarantees UAV write visibility for `dst`; omitting the redundant global
+    // UAV(NULL) avoids stalling unrelated 3D/compute waves on the GPU.
+    let skip_second = usize::from(!waits || crate::host::rec::scoped_barriers());
     unsafe {
         // Earlier shader writes (the title's argument and count passes) first.
-        l.ResourceBarrier(&first[skip..]);
+        l.ResourceBarrier(&first[skip_first..]);
         if records > 0 {
             l.SetComputeRootSignature(&c.root);
             l.SetPipelineState(&c.pso);
@@ -564,7 +568,7 @@ fn record_clamp_as(
             l.SetComputeRootUnorderedAccessView(4, budget);
             l.Dispatch(records.div_ceil(64), 1, 1);
         }
-        l.ResourceBarrier(&second[skip..]);
+        l.ResourceBarrier(&second[skip_second..]);
     }
     true
 }

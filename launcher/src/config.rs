@@ -32,6 +32,7 @@ pub struct LauncherSettings {
     pub performance: String,
     pub upscaler: String,
     pub upscale_quality: String,
+    pub fsr_sharp: String,
     pub frame_gen: String,
     pub precompile: String,
     pub skip_intro: String,
@@ -40,6 +41,8 @@ pub struct LauncherSettings {
     pub bvh_skip: String,
     pub section_256mb: String,
     pub anti_stutter: String,
+    pub scoped_barriers: String,
+    pub heap_recheck: String,
     pub gpu_profile: String,
     pub extra: String,
 }
@@ -49,7 +52,7 @@ impl Default for LauncherSettings {
         Self {
             game_dir: r"".to_string(),
             quality: "Low".to_string(),
-            resolution: "936p".to_string(),
+            resolution: "1080p".to_string(),
             console: "Series S".to_string(),
             frame_rate: "Locked 30".to_string(),
             ray_tracing: "Off".to_string(),
@@ -67,6 +70,7 @@ impl Default for LauncherSettings {
             performance: "Off".to_string(),
             upscaler: "FSR 3".to_string(),
             upscale_quality: "Balanced".to_string(),
+            fsr_sharp: "0.5".to_string(),
             frame_gen: "Off".to_string(),
             precompile: "On".to_string(),
             skip_intro: "On".to_string(),
@@ -75,7 +79,9 @@ impl Default for LauncherSettings {
             bvh_skip: "On".to_string(),
             section_256mb: "On".to_string(),
             anti_stutter: "On".to_string(),
-            gpu_profile: "Off".to_string(),
+            scoped_barriers: "On".to_string(),
+            heap_recheck: "Off".to_string(),
+            gpu_profile: "On".to_string(),
             extra: String::new(),
         }
     }
@@ -174,6 +180,7 @@ pub fn load_settings(root: &Path) -> LauncherSettings {
                     "Performance" => s.performance = v,
                     "Upscaler" => s.upscaler = strip_paren_hint(&v),
                     "UpscaleQuality" => s.upscale_quality = v,
+                    "FsrSharp" => s.fsr_sharp = v,
                     "FrameGen" => s.frame_gen = strip_paren_hint(&v),
                     "Precompile" => s.precompile = v,
                     "SkipIntro" => s.skip_intro = v,
@@ -182,6 +189,8 @@ pub fn load_settings(root: &Path) -> LauncherSettings {
                     "BvhSkip" => s.bvh_skip = v,
                     "Section256MB" => s.section_256mb = v,
                     "AntiStutter" => s.anti_stutter = v,
+                    "ScopedBarriers" => s.scoped_barriers = v,
+                    "HeapRecheck" => s.heap_recheck = v,
                     "GpuProfile" => s.gpu_profile = v,
                     "Extra" => s.extra = v,
                     _ => {}
@@ -240,6 +249,7 @@ pub fn save_settings(root: &Path, s: &LauncherSettings) -> Result<(), String> {
         format!("Performance={}", s.performance),
         format!("Upscaler={}", s.upscaler),
         format!("UpscaleQuality={}", s.upscale_quality),
+        format!("FsrSharp={}", s.fsr_sharp),
         format!("FrameGen={}", fg_out),
         format!("Precompile={}", s.precompile),
         format!("SkipIntro={}", s.skip_intro),
@@ -248,6 +258,8 @@ pub fn save_settings(root: &Path, s: &LauncherSettings) -> Result<(), String> {
         format!("BvhSkip={}", s.bvh_skip),
         format!("Section256MB={}", s.section_256mb),
         format!("AntiStutter={}", s.anti_stutter),
+        format!("ScopedBarriers={}", s.scoped_barriers),
+        format!("HeapRecheck={}", s.heap_recheck),
         format!("GpuProfile={}", s.gpu_profile),
         format!("Extra={}", s.extra.trim()),
     ];
@@ -259,7 +271,7 @@ pub fn recommended_rx6600_preset(current_game_dir: &str) -> LauncherSettings {
     LauncherSettings {
         game_dir: current_game_dir.to_string(),
         quality: "Low".to_string(),
-        resolution: "936p".to_string(),
+        resolution: "1080p".to_string(),
         console: "Series S".to_string(),
         frame_rate: "Locked 30".to_string(),
         ray_tracing: "Off".to_string(),
@@ -277,6 +289,7 @@ pub fn recommended_rx6600_preset(current_game_dir: &str) -> LauncherSettings {
         performance: "Off".to_string(),
         upscaler: "FSR 3".to_string(),
         upscale_quality: "Balanced".to_string(),
+        fsr_sharp: "0.5".to_string(),
         frame_gen: "Off".to_string(),
         precompile: "On".to_string(),
         skip_intro: "On".to_string(),
@@ -285,7 +298,9 @@ pub fn recommended_rx6600_preset(current_game_dir: &str) -> LauncherSettings {
         bvh_skip: "On".to_string(),
         section_256mb: "On".to_string(),
         anti_stutter: "On".to_string(),
-        gpu_profile: "Off".to_string(),
+        scoped_barriers: "On".to_string(),
+        heap_recheck: "Off".to_string(),
+        gpu_profile: "On".to_string(),
         extra: String::new(),
     }
 }
@@ -389,7 +404,7 @@ pub fn build_tier_plan(root: &Path, hw: &HardwareInfo, s: &LauncherSettings) -> 
         ("VICTORY_NULL_COPIED", "1"),
         ("VICTORY_RELAY", "2"),
         ("VICTORY_WIDE_BACK", "1"),
-        ("VICTORY_WIDE_SPIN", "100"),
+        ("VICTORY_WIDE_SPIN", "0"),
         ("VICTORY_RAW_MOVE_AMD", "1"),
         ("VICTORY_TEXBACK_ASYNC", "1"),
         ("VICTORY_LIST_VIEWS_FRAME", "1"),
@@ -518,10 +533,10 @@ pub fn build_tier_plan(root: &Path, hw: &HardwareInfo, s: &LauncherSettings) -> 
             env.insert("VICTORY_CARD_ROOM_FOR_TARGETS_MB".into(), "2560".into());
         }
         _ => {
-            // Tuned RX 6600 / 8 GB Low tier
+            // Tuned RX 6600 / 8 GB Low tier (crisp 1024px mips without dropping top mip on close trunks)
             env.insert("VICTORY_TEXTURE_MAX".into(), "1024".into());
-            env.insert("VICTORY_TEXTURE_KEEP_PERCENT".into(), "56".into());
-            env.insert("VICTORY_TEXTURE_ROOM_PERCENT".into(), "68".into());
+            env.insert("VICTORY_TEXTURE_KEEP_PERCENT".into(), "62".into());
+            env.insert("VICTORY_TEXTURE_ROOM_PERCENT".into(), "74".into());
             env.insert("VICTORY_TEXTURE_STAGE_MB".into(), "64".into());
             env.insert("VICTORY_CARD_BUFFERS_MIN_KB".into(), "128".into());
             env.insert("VICTORY_CARD_BUFFERS_MB".into(), "512".into());
@@ -561,12 +576,12 @@ pub fn build_tier_plan(root: &Path, hw: &HardwareInfo, s: &LauncherSettings) -> 
     if t > 16 {
         let workers = (t / 4).min(6);
         env.insert("VICTORY_PIPELINE_WORKERS".into(), workers.to_string());
-        env.insert("VICTORY_THIN_THREADS".into(), "6".into());
-        env.insert("VICTORY_LAND_THREADS".into(), "3".into());
+        env.insert("VICTORY_THIN_THREADS".into(), "8".into());
+        env.insert("VICTORY_LAND_THREADS".into(), "4".into());
     } else {
         env.insert("VICTORY_PIPELINE_WORKERS".into(), "2".into());
-        env.insert("VICTORY_THIN_THREADS".into(), if t >= 16 { "5" } else { "4" }.into());
-        env.insert("VICTORY_LAND_THREADS".into(), "2".into());
+        env.insert("VICTORY_THIN_THREADS".into(), if t >= 16 { "8" } else { "4" }.into());
+        env.insert("VICTORY_LAND_THREADS".into(), if t >= 16 { "4" } else { "2" }.into());
         if t < 12 {
             env.insert("VICTORY_JOIN_PARTS".into(), "12".into());
         }
@@ -656,6 +671,11 @@ pub fn build_tier_plan(root: &Path, hw: &HardwareInfo, s: &LauncherSettings) -> 
         if up == "FSR 3" {
             env.insert("VICTORY_FSR_VERSION".into(), "3".into());
         }
+        if let Ok(sh) = s.fsr_sharp.trim().parse::<f32>() {
+            if sh.is_finite() && sh > 0.0 {
+                env.insert("VICTORY_FSR_SHARP".into(), s.fsr_sharp.trim().to_string());
+            }
+        }
         if env.get("VICTORY_FSR_4K").map(|v| v.as_str()) != Some("0") {
             env.insert("VICTORY_FSR_4K".into(), s.upscale_quality.to_lowercase());
         } else if console == "series-s" && !is_custom {
@@ -721,6 +741,13 @@ pub fn build_tier_plan(root: &Path, hw: &HardwareInfo, s: &LauncherSettings) -> 
         env.insert("VICTORY_CARD_SPANS".into(), "1".into());
     }
     env.insert(
+        "VICTORY_SCOPED_BARRIERS".into(),
+        if s.scoped_barriers == "Off" { "0" } else { "1" }.into(),
+    );
+    if s.heap_recheck == "Off" {
+        env.insert("VICTORY_HEAP_RECHECK".into(), "0".into());
+    }
+    env.insert(
         "VICTORY_WINDOW_MODE".into(),
         if s.window == "Borderless" { "borderless" } else { "windowed" }.into(),
     );
@@ -772,8 +799,8 @@ pub fn build_tier_plan(root: &Path, hw: &HardwareInfo, s: &LauncherSettings) -> 
             env.insert("VICTORY_NEAR_AHEAD".into(), "1".into());
             env.insert("VICTORY_NEAR_CAP".into(), "300".into());
             env.insert("VICTORY_NEAR_WATER".into(), "500".into());
-            env.insert("VICTORY_NEAR_ROADS".into(), "0.7".into());
-            env.insert("VICTORY_NEAR_DISTANCE".into(), "0.5".into());
+            env.insert("VICTORY_NEAR_ROADS".into(), "0.8".into());
+            env.insert("VICTORY_NEAR_DISTANCE".into(), "0.8".into());
             env.insert("VICTORY_NEAR_FAR".into(), "0.05".into());
             env.remove("VICTORY_LOD_SCALE");
         }

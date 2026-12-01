@@ -306,9 +306,25 @@ pub(super) fn record(
             // earlier execution reads where this one writes, so only the
             // title's writes are waited for (and not after its own wait).
             if wait {
-                l.ResourceBarrier(&[uav_barrier()]);
+                if crate::host::rec::scoped_barriers() {
+                    // Wait for shader UAV writes only before this compute clamp pass,
+                    // without stalling unrelated raster/depth/render-target stages.
+                    let global = [D3D12_GLOBAL_BARRIER {
+                        SyncBefore: D3D12_BARRIER_SYNC_ALL_SHADING,
+                        SyncAfter: D3D12_BARRIER_SYNC_COMPUTE_SHADING,
+                        AccessBefore: D3D12_BARRIER_ACCESS_UNORDERED_ACCESS,
+                        AccessAfter: D3D12_BARRIER_ACCESS_SHADER_RESOURCE,
+                    }];
+                    l7.Barrier(&[D3D12_BARRIER_GROUP {
+                        Type: D3D12_BARRIER_TYPE_GLOBAL,
+                        NumBarriers: 1,
+                        Anonymous: D3D12_BARRIER_GROUP_0 { pGlobalBarriers: global.as_ptr() },
+                    }]);
+                } else {
+                    l.ResourceBarrier(&[uav_barrier()]);
+                }
             }
-            let _ = (l7, before);
+            let _ = before;
         } else {
             let first = [uav_barrier(), transition(dst, before, D3D12_RESOURCE_STATE_UNORDERED_ACCESS)];
             l.ResourceBarrier(&first[usize::from(!wait)..]);

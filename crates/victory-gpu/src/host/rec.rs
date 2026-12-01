@@ -51,8 +51,9 @@ pub(crate) static STATS: [std::sync::atomic::AtomicU64; 2] = [const { std::sync:
 
 /// Breakdown of scoped/elided UAV barriers since the last frame-rate line:
 /// `[0] scoped_buf_uav`, `[1] skipped_read_buf`, `[2] global_uav_fallback`,
-/// `[3] barrier_groups`, `[4] pipeline_sync`, `[5] pipeline_sync_scoped`.
-pub(crate) static SCOPED_STATS: [std::sync::atomic::AtomicU64; 6] = [const { std::sync::atomic::AtomicU64::new(0) }; 6];
+/// `[3] barrier_groups`, `[4] pipeline_sync`, `[5] pipeline_sync_scoped`,
+/// `[6] groups_skipped`, `[7] groups_scoped`, `[8] groups_enh_global`, `[9] groups_fallback`.
+pub(crate) static SCOPED_STATS: [std::sync::atomic::AtomicU64; 10] = [const { std::sync::atomic::AtomicU64::new(0) }; 10];
 
 pub(crate) struct Rec {
     list: ID3D12GraphicsCommandList,
@@ -146,11 +147,11 @@ pub(crate) fn line(frames: f64) {
             "barrier calls per frame (VICTORY_JOIN_BARRIERS): {asked:.0} asked for, {made:.0} made of them"
         );
     }
-    let [scoped, skipped, fallback, groups, syncs, sync_scoped] =
-        [0, 1, 2, 3, 4, 5].map(|i| SCOPED_STATS[i].swap(0, Relaxed) as f64 / frames);
+    let [scoped, skipped, fallback, groups, syncs, sync_scoped, g_skip, g_scoped, g_enh, g_fb] =
+        [0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map(|i| SCOPED_STATS[i].swap(0, Relaxed) as f64 / frames);
     if scoped + skipped + fallback + groups + syncs > 0.0 {
         tracing::info!(
-            "scoped barriers per frame (VICTORY_SCOPED_BARRIERS={}): {scoped:.0} scoped buf UAV, {skipped:.0} read-only skipped, {fallback:.0} global fallback, {groups:.0} enhanced groups, {syncs:.0} pipeline syncs ({sync_scoped:.0} scoped)",
+            "scoped barriers per frame (VICTORY_SCOPED_BARRIERS={}): legacy [{scoped:.0} scoped, {skipped:.0} read-only skip, {fallback:.0} fallback] | enhanced groups {groups:.0} -> [{g_skip:.0} skipped, {g_scoped:.0} scoped UAV, {g_enh:.0} enhanced global, {g_fb:.0} fallback] | syncs {syncs:.0} ({sync_scoped:.0} scoped)",
             u8::from(scoped_barriers())
         );
     }

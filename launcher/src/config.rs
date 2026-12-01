@@ -576,12 +576,12 @@ pub fn build_tier_plan(root: &Path, hw: &HardwareInfo, s: &LauncherSettings) -> 
     if t > 16 {
         let workers = (t / 4).min(6);
         env.insert("VICTORY_PIPELINE_WORKERS".into(), workers.to_string());
-        env.insert("VICTORY_THIN_THREADS".into(), "8".into());
-        env.insert("VICTORY_LAND_THREADS".into(), "4".into());
+        env.insert("VICTORY_THIN_THREADS".into(), "6".into());
+        env.insert("VICTORY_LAND_THREADS".into(), "3".into());
     } else {
         env.insert("VICTORY_PIPELINE_WORKERS".into(), "2".into());
-        env.insert("VICTORY_THIN_THREADS".into(), if t >= 16 { "8" } else { "4" }.into());
-        env.insert("VICTORY_LAND_THREADS".into(), if t >= 16 { "4" } else { "2" }.into());
+        env.insert("VICTORY_THIN_THREADS".into(), if t >= 16 { "6" } else { "4" }.into());
+        env.insert("VICTORY_LAND_THREADS".into(), if t >= 16 { "3" } else { "2" }.into());
         if t < 12 {
             env.insert("VICTORY_JOIN_PARTS".into(), "12".into());
         }

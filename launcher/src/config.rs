@@ -593,6 +593,12 @@ pub fn build_tier_plan(root: &Path, hw: &HardwareInfo, s: &LauncherSettings) -> 
     env.insert("VICTORY_TEXTURE_DUE_CURSOR".into(), "1".into());
     env.insert("VICTORY_MEMORY_PEEL".into(), "2".into());
     env.insert("VICTORY_MEMORY_UINT4".into(), "1".into());
+    // Wave 8: RDNA2 GPU shader throughput (vectorized 4-dword raw loads +
+    // plain fmul for legacy_mul to lower VGPR pressure) + hybrid P-core CPU
+    // scheduling (`VICTORY_TITLE_AFFINITY=ignore`, PR #3635).
+    env.insert("VICTORY_SHADER_OPT".into(), "127".into());
+    env.insert("VICTORY_LEGACY_MUL_PLAIN".into(), "1".into());
+    env.insert("VICTORY_TITLE_AFFINITY".into(), "ignore".into());
     // Note: keep `VICTORY_EARLY_ALL` unset! `host-pipelines.bin` (from `warm --library`)
     // already loads pipelines on-demand with zero compile stutter (`made=0`), whereas
     // `VICTORY_EARLY_ALL=1` forces all ~84k D3D12 PSOs into driver memory at startup
@@ -820,16 +826,15 @@ pub fn build_tier_plan(root: &Path, hw: &HardwareInfo, s: &LauncherSettings) -> 
             env.insert("VICTORY_NEAR_AHEAD".into(), "1".into());
         }
         "Balanced" => {
+            // Keep shadow & behind-camera culling wins without hard-clipping
+            // the aerial city (CAP=300), ocean (WATER=500), or breaking prop
+            // LOD hierarchies (floating fences/leaves from FAR=0.05/DIST=0.8).
             env.insert("VICTORY_NEAR_LAMPS".into(), "4".into());
             env.insert("VICTORY_NEAR_SUN".into(), "100".into());
             env.insert("VICTORY_NEAR_BEHIND".into(), "1".into());
             env.insert("VICTORY_NEAR_FAST".into(), "1".into());
             env.insert("VICTORY_NEAR_AHEAD".into(), "1".into());
-            env.insert("VICTORY_NEAR_CAP".into(), "300".into());
-            env.insert("VICTORY_NEAR_WATER".into(), "500".into());
-            env.insert("VICTORY_NEAR_ROADS".into(), "0.8".into());
-            env.insert("VICTORY_NEAR_DISTANCE".into(), "0.8".into());
-            env.insert("VICTORY_NEAR_FAR".into(), "0.05".into());
+            env.insert("VICTORY_NEAR_FAR".into(), "0.5".into());
             env.remove("VICTORY_LOD_SCALE");
         }
         "Aggressive" => {

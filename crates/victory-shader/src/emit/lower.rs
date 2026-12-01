@@ -4963,8 +4963,14 @@ impl<'a> Lower<'a> {
     /// `0 × anything = 0`, as in D3D9. A denormal operand counts as zero
     /// (RDNA2 flushes it), tested on the exponent bits so the host's own
     /// denormal mode cannot keep it (upstream `704d25eddb`).
+    /// With `VICTORY_LEGACY_MUL_PLAIN=1`, emits a plain `fmul` to reduce
+    /// VGPR pressure and ALU cycles on GPU-bound RDNA2/3/4 cards.
     fn legacy_mul(&mut self, a: V, b: V) -> V {
         let c = self.cur;
+        static PLAIN: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        if *PLAIN.get_or_init(|| std::env::var_os("VICTORY_LEGACY_MUL_PLAIN").is_some_and(|v| v == "1")) {
+            return self.s.m.bin(c, Bin::Mul, a, b);
+        }
         let (exp_mask, izero) = (self.s.m.i32(0x7F80_0000), self.s.m.i32(0));
         let exp_zero = |l: &mut Self, v: V| {
             let bits = l.as_int(v);

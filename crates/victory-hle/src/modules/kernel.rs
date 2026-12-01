@@ -434,6 +434,159 @@ pub extern "system" fn SetThreadPriority(thread: *mut c_void, priority: i32) -> 
     unsafe { windows_sys::Win32::System::Threading::SetThreadPriority(thread, priority) }
 }
 
+/// Whether the title's per-thread affinity / ideal-processor calls are
+/// remembered and answered back without pinning Windows threads
+/// (`VICTORY_TITLE_AFFINITY=ignore`). Prevents console core numbers (0..7)
+/// from colliding onto SMT siblings or slow E-cores on hybrid PC CPUs.
+fn ignore_title_affinity() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = std::env::var("VICTORY_TITLE_AFFINITY")
+            .ok()
+            .is_some_and(|v| v.trim().eq_ignore_ascii_case("ignore"));
+        if on {
+            tracing::info!("title thread affinity calls are ignored (VICTORY_TITLE_AFFINITY=ignore)");
+        }
+        on
+    })
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct GroupAffinity {
+    mask: usize,
+    group: u16,
+    reserved: [u16; 3],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct ProcessorNumber {
+    group: u16,
+    number: u8,
+    reserved: u8,
+}
+
+#[cfg(windows)]
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    #[link_name = "SetThreadAffinityMask"]
+    fn host_set_thread_affinity_mask(thread: *mut c_void, mask: usize) -> usize;
+    #[link_name = "SetThreadGroupAffinity"]
+    fn host_set_thread_group_affinity(
+        thread: *mut c_void,
+        affinity: *const GroupAffinity,
+        previous: *mut GroupAffinity,
+    ) -> i32;
+    #[link_name = "SetThreadIdealProcessor"]
+    fn host_set_thread_ideal_processor(thread: *mut c_void, ideal: u32) -> u32;
+    #[link_name = "SetThreadIdealProcessorEx"]
+    fn host_set_thread_ideal_processor_ex(
+        thread: *mut c_void,
+        ideal: *const ProcessorNumber,
+        previous: *mut ProcessorNumber,
+    ) -> i32;
+}
+
+static AFFINITY_MASKS: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<usize, usize>>> =
+    std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+static IDEAL_PROCS: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<usize, u32>>> =
+    std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+
+pub extern "system" fn SetThreadAffinityMask(thread: *mut c_void, mask: usize) -> usize {
+    if ignore_title_affinity() {
+        if mask == 0 {
+            return 0;
+        }
+        let mut map = AFFINITY_MASKS.lock().unwrap_or_else(|e| e.into_inner());
+        return map.insert(thread as usize, mask).unwrap_or(mask);
+    }
+    #[cfg(windows)]
+    // SAFETY: forwarding the title's handle and affinity mask to kernel32.
+    unsafe {
+        host_set_thread_affinity_mask(thread, mask)
+    }
+    #[cfg(not(windows))]
+    mask
+}
+
+pub extern "system" fn SetThreadGroupAffinity(
+    thread: *mut c_void,
+    affinity: *const GroupAffinity,
+    previous: *mut GroupAffinity,
+) -> i32 {
+    if ignore_title_affinity() {
+        if affinity.is_null() {
+            return 0;
+        }
+        // SAFETY: title passed a valid `GroupAffinity` pointer.
+        let asked = unsafe { *affinity };
+        let mut map = AFFINITY_MASKS.lock().unwrap_or_else(|e| e.into_inner());
+        let prev = map.insert(thread as usize, asked.mask).unwrap_or(asked.mask);
+        if !previous.is_null() {
+            // SAFETY: title passed a writable output pointer.
+            unsafe {
+                *previous = GroupAffinity { mask: prev, group: asked.group, reserved: [0; 3] };
+            }
+        }
+        return 1;
+    }
+    #[cfg(windows)]
+    // SAFETY: forwarding the title's arguments to kernel32.
+    unsafe {
+        host_set_thread_group_affinity(thread, affinity, previous)
+    }
+    #[cfg(not(windows))]
+    1
+}
+
+pub extern "system" fn SetThreadIdealProcessor(thread: *mut c_void, ideal: u32) -> u32 {
+    if ignore_title_affinity() {
+        let mut map = IDEAL_PROCS.lock().unwrap_or_else(|e| e.into_inner());
+        if ideal == 64 {
+            return *map.get(&(thread as usize)).unwrap_or(&0);
+        }
+        return map.insert(thread as usize, ideal).unwrap_or(0);
+    }
+    #[cfg(windows)]
+    // SAFETY: forwarding the title's arguments to kernel32.
+    unsafe {
+        host_set_thread_ideal_processor(thread, ideal)
+    }
+    #[cfg(not(windows))]
+    0
+}
+
+pub extern "system" fn SetThreadIdealProcessorEx(
+    thread: *mut c_void,
+    ideal: *const ProcessorNumber,
+    previous: *mut ProcessorNumber,
+) -> i32 {
+    if ignore_title_affinity() {
+        if ideal.is_null() {
+            return 0;
+        }
+        // SAFETY: title passed a valid `ProcessorNumber` pointer.
+        let asked = unsafe { *ideal };
+        let mut map = IDEAL_PROCS.lock().unwrap_or_else(|e| e.into_inner());
+        let prev = map.insert(thread as usize, u32::from(asked.number)).unwrap_or(0);
+        if !previous.is_null() {
+            // SAFETY: title passed a writable output pointer.
+            unsafe {
+                *previous = ProcessorNumber { group: asked.group, number: prev as u8, reserved: 0 };
+            }
+        }
+        return 1;
+    }
+    #[cfg(windows)]
+    // SAFETY: forwarding the title's arguments to kernel32.
+    unsafe {
+        host_set_thread_ideal_processor_ex(thread, ideal, previous)
+    }
+    #[cfg(not(windows))]
+    1
+}
+
 pub(crate) fn module() -> HleModule {
     HleModule {
         name: "kernel",
@@ -469,6 +622,10 @@ pub(crate) fn module() -> HleModule {
             hle_export!(TerminateProcess),
             hle_export!(SetUnhandledExceptionFilter),
             hle_export!(SetThreadPriority),
+            hle_export!(SetThreadAffinityMask),
+            hle_export!(SetThreadGroupAffinity),
+            hle_export!(SetThreadIdealProcessor),
+            hle_export!(SetThreadIdealProcessorEx),
         ],
     }
 }

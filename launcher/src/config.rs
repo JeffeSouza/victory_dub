@@ -262,7 +262,7 @@ pub fn recommended_rx6600_preset(current_game_dir: &str) -> LauncherSettings {
         lighting: "Balanced Bright".to_string(),
         performance: "Off".to_string(),
         upscaler: "FSR 3".to_string(),
-        upscale_quality: "Quality".to_string(),
+        upscale_quality: "Balanced".to_string(),
         frame_gen: "FSR 3 FG".to_string(),
         precompile: "On".to_string(),
         skip_intro: "On".to_string(),
@@ -491,8 +491,8 @@ pub fn build_tier_plan(root: &Path, hw: &HardwareInfo, s: &LauncherSettings) -> 
         _ => {
             // Tuned RX 6600 / 8 GB Low tier
             env.insert("VICTORY_TEXTURE_MAX".into(), "1024".into());
-            env.insert("VICTORY_TEXTURE_KEEP_PERCENT".into(), "50".into());
-            env.insert("VICTORY_TEXTURE_ROOM_PERCENT".into(), "62".into());
+            env.insert("VICTORY_TEXTURE_KEEP_PERCENT".into(), "56".into());
+            env.insert("VICTORY_TEXTURE_ROOM_PERCENT".into(), "68".into());
             env.insert("VICTORY_TEXTURE_STAGE_MB".into(), "64".into());
             env.insert("VICTORY_CARD_BUFFERS_MIN_KB".into(), "128".into());
             env.insert("VICTORY_CARD_BUFFERS_MB".into(), "512".into());

@@ -83,6 +83,7 @@
         { keys: ['Esc', 'P'], action: 'Pausa / Mapa (libera cursor)', pad: 'Menu' },
         { keys: ['F2', '~'], action: 'Alternar captura do Mouse', pad: 'Host' },
         { keys: ['F3'], action: 'Mostrar / Ocultar Overlay FPS', pad: 'Host' },
+        { keys: ['F4'], action: 'Sincronizar modo A Pé / Veículo (se W atirar)', pad: 'Host' },
         { keys: ['Alt', 'Enter'], action: 'Alternar Tela Cheia', pad: 'Host' },
       ],
     },

@@ -576,13 +576,39 @@ fn wheel_open() -> bool {
 }
 
 /// PC keyboard and mouse in a vehicle (`VICTORY_KBM_PC=1`). Nothing tells us
-/// whether the player sits in one, so F (enter / exit) flips it. In a
-/// vehicle W and S are gas and brake / reverse (RT, LT) besides the stick;
+/// whether the player sits in one, so `F` (enter / exit) and `F4` (silent
+/// resync without sending `Y` to the game, handy after cutscenes that exit a
+/// boat/car automatically) flip it. Set `VICTORY_CAR_KEYS=f4` so only `F4`
+/// flips vehicle mode, or `VICTORY_CAR_KEYS=0` to disable vehicle remapping.
+/// In a vehicle W and S are gas and brake / reverse (RT, LT) besides the stick;
 /// the right mouse button held aims (`VICTORY_CAR_AIM`, default RB: LB is
 /// the weapon wheel), and the left one fires while aiming
 /// (`VICTORY_CAR_FIRE`, default RT). Returns the pad and the new `car` state.
+fn car_keys_mode() -> u8 {
+    // 2 = F + F4 (default), 1 = F4 only, 0 = disabled
+    static MODE: LazyLock<u8> = LazyLock::new(|| {
+        match std::env::var("VICTORY_CAR_KEYS")
+            .unwrap_or_default()
+            .trim()
+            .to_ascii_lowercase()
+            .as_str()
+        {
+            "0" | "off" | "false" => 0,
+            "f4" => 1,
+            _ => 2,
+        }
+    });
+    *MODE
+}
+
 fn in_car(keys: &[KeyState], mouse: PadState, car: (bool, bool)) -> (PadState, PadState, (bool, bool)) {
-    in_car_with(keys, mouse, car, car_input("VICTORY_CAR_AIM", RIGHT_SHOULDER), car_input("VICTORY_CAR_FIRE", u32::MAX - 1))
+    in_car_with(
+        keys,
+        mouse,
+        car,
+        car_input("VICTORY_CAR_AIM", RIGHT_SHOULDER),
+        car_input("VICTORY_CAR_FIRE", u32::MAX - 1),
+    )
 }
 
 fn in_car_with(
@@ -592,9 +618,21 @@ fn in_car_with(
     aim_with: u32,
     fire_with: u32,
 ) -> (PadState, PadState, (bool, bool)) {
+    const VK_F4: u8 = 0x73;
+    let mode = car_keys_mode();
     let down = |vk: u8| keys.iter().any(|k| k.virtual_key == vk);
-    let f = down(b'F');
-    let inside = if f && !car.1 { !car.0 } else { car.0 };
+    let trigger = match mode {
+        0 => false,
+        1 => down(VK_F4),
+        _ => down(b'F') || down(VK_F4),
+    };
+    let inside = if mode == 0 {
+        false
+    } else if trigger && !car.1 {
+        !car.0
+    } else {
+        car.0
+    };
     let mut pad = fallback(keys);
     let mut mouse = mouse;
     if inside {
@@ -609,7 +647,7 @@ fn in_car_with(
             }
         }
     }
-    (pad, mouse, (inside, f))
+    (pad, mouse, (inside, trigger))
 }
 
 pub struct Hub {

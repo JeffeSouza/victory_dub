@@ -521,45 +521,51 @@ pub fn build_tier_plan(root: &Path, hw: &HardwareInfo, s: &LauncherSettings) -> 
     match quality {
         "High" => {
             env.insert("VICTORY_TEXTURE_MAX".into(), "1024".into());
-            env.insert("VICTORY_CARD_BUFFERS_MB".into(), "512".into());
+            env.insert("VICTORY_CARD_BUFFERS_MB".into(), "1024".into());
             if hw.vram_gb <= 10 {
-                // On 8 GB GPUs, keep loose windows out of VRAM even on High so
-                // `pool_tex` keeps the full ~2.6 GB texture budget (prevents
-                // `null_no_room` flat green distant trees).
-                env.insert("VICTORY_TEXTURE_KEEP_PERCENT".into(), "74".into());
-                env.insert("VICTORY_TEXTURE_ROOM_PERCENT".into(), "90".into());
+                // Wave 13 (8 GB RX 6600): promote hot geometry/compute buffers &
+                // read-only vertex/index windows into 224 GB/s VRAM up to 80% of
+                // DXGI budget (eliminating PCIe x8 saturation on 9.8k city draws)
+                // while keeping >=1.4 GB guaranteed room for `pool_tex`.
+                env.insert("VICTORY_TEXTURE_KEEP_PERCENT".into(), "72".into());
+                env.insert("VICTORY_TEXTURE_ROOM_PERCENT".into(), "88".into());
                 env.insert("VICTORY_CARD_ROOM_FOR_TARGETS_MB".into(), "1024".into());
-                env.insert("VICTORY_WINDOWS_BAR_MB".into(), "0".into());
-                env.insert("VICTORY_CARD_WINDOWS_MB".into(), "0".into());
+                env.insert("VICTORY_WINDOWS_BAR_MB".into(), "768".into());
+                env.insert("VICTORY_WINDOWS_BAR_PERCENT".into(), "80".into());
+                env.insert("VICTORY_CARD_WINDOWS_MB".into(), "768".into());
+                env.insert("VICTORY_CARD_WINDOWS_PERCENT".into(), "80".into());
             }
         }
         "Medium" => {
             env.insert("VICTORY_TEXTURE_MAX".into(), "1024".into());
-            env.insert("VICTORY_TEXTURE_ROOM_PERCENT".into(), "90".into());
-            env.insert("VICTORY_TEXTURE_KEEP_PERCENT".into(), if hw.vram_gb <= 10 { "74" } else { "80" }.into());
-            env.insert("VICTORY_CARD_BUFFERS_MB".into(), if hw.vram_gb <= 10 { "512" } else { "1024" }.into());
-            env.insert("VICTORY_CARD_WINDOWS_MB".into(), if hw.vram_gb <= 10 { "0" } else { "768" }.into());
-            env.insert("VICTORY_CARD_WINDOWS_PERCENT".into(), "70".into());
+            env.insert("VICTORY_TEXTURE_ROOM_PERCENT".into(), if hw.vram_gb <= 10 { "88" } else { "90" }.into());
+            env.insert("VICTORY_TEXTURE_KEEP_PERCENT".into(), if hw.vram_gb <= 10 { "72" } else { "80" }.into());
+            env.insert("VICTORY_CARD_BUFFERS_MB".into(), "1024".into());
+            env.insert("VICTORY_CARD_WINDOWS_MB".into(), "768".into());
+            env.insert("VICTORY_CARD_WINDOWS_PERCENT".into(), if hw.vram_gb <= 10 { "80" } else { "75" }.into());
             env.insert("VICTORY_CARD_ROOM_FOR_TARGETS_MB".into(), if hw.vram_gb <= 10 { "1024" } else { "1280" }.into());
             if hw.vram_gb <= 10 {
-                env.insert("VICTORY_WINDOWS_BAR_MB".into(), "0".into());
+                env.insert("VICTORY_WINDOWS_BAR_MB".into(), "768".into());
+                env.insert("VICTORY_WINDOWS_BAR_PERCENT".into(), "80".into());
             }
         }
         _ => {
-            // Tuned RX 6600 / 8 GB Low tier: monotonic keep(74) < room(90) lets idle
-            // textures evict earlier and continuously recycle pool slots for fresh
-            // trees/NPC faces/walls without deadlocking below the Series S baseline.
+            // Wave 13 tuned 8 GB Low tier: move hot shader/geometry buffers &
+            // vertex/index windows off PCIe x8 shared RAM into VRAM up to 80%
+            // DXGI budget (gracefully falls back if ReBAR/GPU_UPLOAD is off),
+            // while Wave 12's contiguous-fit `pool_tex` guard prevents VRAM overflow.
             env.insert("VICTORY_TEXTURE_MAX".into(), "1024".into());
-            env.insert("VICTORY_TEXTURE_KEEP_PERCENT".into(), "74".into());
-            env.insert("VICTORY_TEXTURE_ROOM_PERCENT".into(), "90".into());
+            env.insert("VICTORY_TEXTURE_KEEP_PERCENT".into(), "72".into());
+            env.insert("VICTORY_TEXTURE_ROOM_PERCENT".into(), "88".into());
             env.insert("VICTORY_TEXTURE_STAGE_MB".into(), "64".into());
             env.insert("VICTORY_CARD_BUFFERS_MIN_KB".into(), "128".into());
-            env.insert("VICTORY_CARD_BUFFERS_MB".into(), "512".into());
+            env.insert("VICTORY_CARD_BUFFERS_MB".into(), "1024".into());
             env.insert("VICTORY_CARD_ROOM_FOR_TARGETS_MB".into(), "1024".into());
             env.insert("VICTORY_SEGMENT_TIGHT".into(), "80".into());
-            env.insert("VICTORY_WINDOWS_BAR_MB".into(), "0".into());
-            env.insert("VICTORY_CARD_WINDOWS_MB".into(), "0".into());
-            env.insert("VICTORY_CARD_WINDOWS_PERCENT".into(), "65".into());
+            env.insert("VICTORY_WINDOWS_BAR_MB".into(), "768".into());
+            env.insert("VICTORY_WINDOWS_BAR_PERCENT".into(), "80".into());
+            env.insert("VICTORY_CARD_WINDOWS_MB".into(), "768".into());
+            env.insert("VICTORY_CARD_WINDOWS_PERCENT".into(), "80".into());
         }
     }
 

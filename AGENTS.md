@@ -24,7 +24,7 @@ Autonomous engineering manual for AI coding agents working in parallel chats on 
    - **Mandatory `main` README sync on every push to `main`:** every `main` release push MUST update `README.md`, `README.ru.md`, `WAVE.json`, `SHA256SUMS.txt`, and affected `docs/{en,ru}/*.md` together. Never hardcode SHA-256 hashes inside README prose — link to `SHA256SUMS.txt`.
 6. **Land cleanly (parallel-safe, NO force-push!) & clean up:**
    - Run `cargo test --offline --locked -p xtask` and `cargo xtask policy` (must pass `100%`).
-   - Commit atomically (`one commit = one change`) as `RAZDA4A XEN <crossducking@users.noreply.github.com>`.
+   - Commit atomically (`one commit = one change`) as `Jeffe <13854363+JeffeSouza@users.noreply.github.com>` (the repo's local `git config`; do not override it with `--author`). Never commit under `RAZDA4A XEN` or a personal e-mail address.
    - `git fetch xen dev && git rebase xen/dev` -> push feature branch (`git push -u xen feat/<short-slug>`). Never `git push --force` to `dev` or `main`.
    - **Never push to `main` without explicit owner approval.** When promoting an approved release to `main`, update `RAZDA4A_XEN.exe`, `RAZDA4A XEN Launcher.exe`, `presets\*.bat` (UTF-8 without BOM), `WAVE.json`, `SHA256SUMS.txt`, and the user-facing `main` EN/RU `README*.md` + `docs/{en,ru}/*.md`.
 

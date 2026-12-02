@@ -79,6 +79,7 @@ Known policy failures that predate this fork's work (do not "fix" them by deleti
 - The other hot computes (`f22a76fc…`, `7b2c3c1d…`, `87df9971…`) compile normally (125–256 VGPRs, little or no scratch).
 - On RDNA, console wave64 compute already runs as native wave64; the two-halves split only applies to 32-lane hosts.
 - Radeon GPU Profiler capture of the heavy area: barriers take 0.06 % of the frame and context rolls are low (~4.8 draws per context, none redundant). The mesh section runs at ~25–35 % wave occupancy and many computes below 25 %. Mesh shaders and most computes run in wave32: the translator sets `WaveSize` only when the program needs its lane count. Forcing wave64 with the driver experiments ("Mesh shader wave size" or "Compute shader wave size" = 64) removes the device after ~55 s; the panel's CLI alone does not. Declaring `WaveSize(64)` in the translator for every console wave64 compute program (tried as a switch, reverted) ran cleanly but gave nothing: equal or slower in every draw bin (upstream found the same on an RX 7900 XTX).
+- Submit-side work has little left to win: the host's "card's clock" line shows the card 85–97 % busy in medium and heavy areas, idle behind the submitting thread only ~1–2 ms a frame. XSEmu's lean submit path (~1,800 lines from another lineage, 2.1 ms on a CPU-bound machine) was therefore not ported.
 - WSL does not help (no D3D12 path that is faster). Linux/Proton (Mesa's ACO compiler) is untested.
 
 ## Hot files

@@ -50,7 +50,7 @@ pub struct LauncherSettings {
 impl Default for LauncherSettings {
     fn default() -> Self {
         Self {
-            game_dir: r"".to_string(),
+            game_dir: String::new(),
             quality: "Low".to_string(),
             resolution: "1080p".to_string(),
             console: "Series S".to_string(),
@@ -213,7 +213,6 @@ pub fn load_settings(root: &Path) -> LauncherSettings {
         let fallbacks = [
             root.to_path_buf(),
             root.parent().unwrap_or(root).to_path_buf(),
-            PathBuf::from(r""),
         ];
         for cand in fallbacks {
             if cand.join(GAME_EXE_NAME).exists() {
@@ -338,7 +337,7 @@ pub fn inspect_paths(root: &Path, s: &LauncherSettings) -> PathsInfo {
         base_ver
     };
     let active_build_label = if use_custom {
-        "victory-amd-jeff (Native AVX2)".to_string()
+        "victory-dub (Native AVX2)".to_string()
     } else {
         "Stock VIctory AMD".to_string()
     };

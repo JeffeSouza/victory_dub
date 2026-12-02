@@ -91,7 +91,7 @@ fn main() {
     let proxy = event_loop.create_proxy();
 
     let window = WindowBuilder::new()
-        .with_title("VIctory Jeff")
+        .with_title("Victory Dub")
         .with_inner_size(LogicalSize::new(1240.0, 770.0))
         .with_min_inner_size(LogicalSize::new(1020.0, 660.0))
         .with_decorations(false)

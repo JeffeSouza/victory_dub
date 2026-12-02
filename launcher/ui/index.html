@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>VIctory Jeff</title>
+  <title>Victory Dub</title>
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
@@ -16,7 +16,7 @@
   <header class="titlebar" id="titlebar">
     <div class="titlebar-left" data-drag>
       <span class="titlebar-mark">VI</span>
-      <span class="titlebar-name">VICTORY JEFF</span>
+      <span class="titlebar-name">VICTORY DUB</span>
       <span class="titlebar-pill" id="tb-status-pill">READY</span>
     </div>
     <div class="titlebar-controls">
@@ -69,7 +69,7 @@
       </nav>
 
       <div class="brand-footer">
-        <div class="brand-footer-name">VICTORY JEFF</div>
+        <div class="brand-footer-name">VICTORY DUB</div>
         <div class="brand-footer-ver" id="sidebar-version">v2026.11.30.8</div>
       </div>
     </aside>
@@ -82,7 +82,7 @@
           <div class="hero-card">
             <!-- Tilted glowing ticket launch card -->
             <div class="ticket-slot">
-              <button class="launch-ticket" id="ticket-launch-btn" title="Iniciar Grand Theft Auto VI">
+              <button class="launch-ticket" id="ticket-launch-btn" title="Iniciar o jogo">
                 <span class="ticket-glow"></span>
                 <span class="ticket-body">
                   <span class="ticket-top">
@@ -106,7 +106,7 @@
                       <path d="M84 14H101V70H84V14Z" fill="url(#viGrad)"/>
                       <rect x="84" y="8" width="17" height="3.5" rx="1.5" fill="#FF6B4A"/>
                     </svg>
-                    <span class="ticket-sub">JEFF EDITION · RX 6600</span>
+                    <span class="ticket-sub">AMD RX 6600 · 8 GB</span>
                   </span>
 
                   <span class="ticket-notch left"></span>
@@ -137,7 +137,7 @@
             <div class="hero-copy">
               <div class="hero-eyebrow">
                 <span class="eyebrow-badge">VI</span>
-                <span>WELCOME TO <strong class="accent-text">VICTORY JEFF</strong></span>
+                <span>WELCOME TO <strong class="accent-text">VICTORY DUB</strong></span>
               </div>
               <h1 class="hero-title" id="hero-title">READY TO PLAY</h1>
               <p class="hero-sub" id="hero-sub">Carregando configurações...</p>
@@ -724,7 +724,7 @@
                     <div class="setting-help"><strong>Custom Native</strong> usa nossa compilação AVX2 com PC Keys + Engine Switches. <strong>Stock</strong> usa o original como fallback.</div>
                   </div>
                   <div class="seg-group" data-setting="binary">
-                    <button class="seg-btn" data-val="Custom Native">Custom Native (Jeff)</button>
+                    <button class="seg-btn" data-val="Custom Native">Custom Native</button>
                     <button class="seg-btn" data-val="Stock">Stock (AMD)</button>
                   </div>
                 </div>
@@ -870,14 +870,14 @@
                 <div class="about-head">
                   <div class="about-badge">VI</div>
                   <div>
-                    <div class="about-title">VIctory Jeff Launcher</div>
+                    <div class="about-title">Victory Dub Launcher</div>
                     <div class="about-sub" id="about-version">Native Rust + WebView2 · Build customizada para AMD RX 6600</div>
                   </div>
                 </div>
                 <div class="divider"></div>
                 <ul class="notes-list">
                   <li>Baseado no <strong>VIctory AMD (v2026.11.30.8)</strong> compilado nativamente com <span class="mono">-C target-cpu=native</span> para i5-12600K.</li>
-                  <li><strong>Wave 3 (Parser Real de Enhanced Barriers)</strong>: parseia e classifica em tempo real os ~800 <span class="mono">D3D12_BARRIER_GROUP</span>/frame do GTA VI (<span class="mono">ID3D12GraphicsCommandList7::Barrier</span>) — elimina barreiras redundantes de textura/read-only, escopa barreiras UAV por recurso e emite <span class="mono">D3D12_GLOBAL_BARRIER</span> por estágio (Compute sem travar 3D) + calibração P-cores (<span class="mono">THIN=6 / LAND=3</span>).</li>
+                  <li><strong>Wave 3 (Parser Real de Enhanced Barriers)</strong>: parseia e classifica em tempo real os ~800 <span class="mono">D3D12_BARRIER_GROUP</span>/frame do jogo (<span class="mono">ID3D12GraphicsCommandList7::Barrier</span>) — elimina barreiras redundantes de textura/read-only, escopa barreiras UAV por recurso e emite <span class="mono">D3D12_GLOBAL_BARRIER</span> por estágio (Compute sem travar 3D) + calibração P-cores (<span class="mono">THIN=6 / LAND=3</span>).</li>
                   <li><strong>Wave 2 (Barreiras D3D12 + CPU + Nitidez RCAS)</strong>: <span class="mono">VICTORY_SCOPED_BARRIERS=1</span> (barreiras UAV por buffer + eliminação de read-only + Enhanced Global Compute barrier), <span class="mono">VICTORY_FSR_SHARP</span> (RCAS nativo no FSR 3.1), <span class="mono">HEAP_RECHECK=0</span> / <span class="mono">WIDE_SPIN=0</span> e <span class="mono">CARD_SPANS</span> no release.</li>
                   <li><strong>Wave 1 (RDNA2 Performance Rewrite)</strong>: portado <span class="mono">VIctory-AMD-4K</span> (cache lock-free <span class="mono">ListViews</span> 65k slots, <span class="mono">RAW_MOVE_AMD=1</span>, <span class="mono">NULL_COPIED=1</span>, <span class="mono">PORT_CBV_SHADOW=2</span> com bitmap de páginas 64 KB, <span class="mono">TEXBACK_ASYNC=1</span> + pool de readback, eviction sem trava global e LTO fat).</li>
                   <li><strong>Wave 1 (Near Culling &amp; Estabilidade)</strong>: portado <span class="mono">VIctory-Near</span> (<span class="mono">VICTORY_NEAR_*</span>: 4 lâmpadas, sombra do sol 100 m, culling atrás da câmera/alcance/água), proteção anti-watchdog 30 s, áudio XMA via <strong>Windows MMCSS Pro Audio</strong> e tecla <span class="mono">F4</span> para ressincronizar controles.</li>
@@ -980,7 +980,7 @@
                 <button class="btn-mini" data-open="logs">Logs</button>
                 <button class="btn-mini" data-open="saves">Saves</button>
                 <button class="btn-mini" data-open="root">Runtime</button>
-                <button class="btn-mini" data-open="custom">Fork Jeff</button>
+                <button class="btn-mini" data-open="custom">Fork Victory Dub</button>
               </div>
             </div>
           </div>

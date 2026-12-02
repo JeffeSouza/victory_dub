@@ -166,7 +166,7 @@
       tbPill.textContent = 'RUNNING';
       tbPill.className = 'titlebar-pill running';
       heroTitle.textContent = 'GAME RUNNING';
-      heroSub.textContent = `Grand Theft Auto VI em execucao · ${tier.summary}`;
+      heroSub.textContent = `Jogo em execucao · ${tier.summary}`;
       dot.className = 'ticket-dot running';
       strip.className = 'ticket-strip running';
       ctaIcon.textContent = '●';
@@ -205,7 +205,7 @@
     buildVal.textContent = isCustom ? 'Native' : 'Stock';
     buildVal.className = `status-val ${isCustom ? 'emerald' : 'amber'}`;
     document.getElementById('stat-build-meta').textContent = isCustom
-      ? `victory-amd-jeff · ${promptsOn ? 'PC Keys' : 'Xbox'} + Engine`
+      ? `victory-dub · ${promptsOn ? 'PC Keys' : 'Xbox'} + Engine`
       : 'D:\\Games\\GTA\\AMD\\victory.exe';
 
     const texMax = tier.env.VICTORY_TEXTURE_MAX || '1024';
@@ -334,7 +334,7 @@
             <div class="session-row">
               <div class="session-meta">
                 <strong>${r.label}${tag}</strong>
-                <span>${r.summary ? r.summary.slice(0, 44) : 'Sessão GTA VI'}${vramTxt}</span>
+                <span>${r.summary ? r.summary.slice(0, 44) : 'Sessão de jogo'}${vramTxt}</span>
               </div>
               <div class="session-fps">
                 ${r.avgFps.toFixed(1)} fps
@@ -514,7 +514,7 @@
         return;
       }
       if (state.gameRunning) {
-        showToast('GTA VI ja esta em execucao!', 'ok');
+        showToast('O jogo ja esta em execucao!', 'ok');
         return;
       }
       if (!state.paths.gameExeFound) {

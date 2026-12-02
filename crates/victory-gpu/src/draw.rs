@@ -3691,14 +3691,14 @@ impl State {
             once!("a dispatch with a graphics pipeline");
             return;
         }
-        // With RT off (`!builder_runs()`), every reflection ray misses anyway;
-        // skipping `CS_RayMiss` saves both the miss pass and `cap_reflect` on
-        // the GPU and avoids sky/neon reflection sparkles (`VICTORY_RAYMISS_KEEP=1` runs it).
+        // Opt-in (`VICTORY_RAYMISS_SKIP=1`): skip `CS_RayMiss` with RT off.
+        // Disabled by default because skipping it leaves dark sky-reflection
+        // blotches on water surfaces.
         if !crate::pipeline::builder_runs()
             && p.stages.first().and_then(|s| s.shader.ambient) == Some(crate::ambient::Role::Reflect)
-            && !std::env::var_os("VICTORY_RAYMISS_KEEP").is_some_and(|v| v == "1")
+            && std::env::var_os("VICTORY_RAYMISS_SKIP").is_some_and(|v| v == "1")
         {
-            once!("reflections' miss program left out with RT off (VICTORY_RAYMISS_KEEP=1 runs it)");
+            once!("reflections' miss program left out with RT off (VICTORY_RAYMISS_SKIP=1)");
             return;
         }
         if !self.bind(list, p, true) {
@@ -5352,16 +5352,15 @@ impl State {
             ));
             return false;
         }
-        // With RT off (`!builder_runs()`), every reflection ray misses anyway;
-        // `CS_RayMiss` runs only indirectly, so skipping it here saves the
-        // argument-clamp compute pass, `CS_RayMiss`, and `cap_reflect` on the GPU
-        // (`VICTORY_RAYMISS_KEEP=1` runs it).
+        // Opt-in (`VICTORY_RAYMISS_SKIP=1`): skip indirect `CS_RayMiss` with RT off.
+        // Disabled by default because skipping it leaves dark sky-reflection
+        // blotches on water surfaces.
         if kind == DISPATCH
             && !crate::pipeline::builder_runs()
             && p.stages.first().and_then(|s| s.shader.ambient) == Some(crate::ambient::Role::Reflect)
-            && !std::env::var_os("VICTORY_RAYMISS_KEEP").is_some_and(|v| v == "1")
+            && std::env::var_os("VICTORY_RAYMISS_SKIP").is_some_and(|v| v == "1")
         {
-            once!("reflections' miss program left out with RT off (VICTORY_RAYMISS_KEEP=1 runs it)");
+            once!("reflections' miss program left out with RT off (VICTORY_RAYMISS_SKIP=1)");
             return true;
         }
         let len = u64::from(stride) * u64::from(max.max(1));

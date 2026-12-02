@@ -458,8 +458,8 @@ fn apply_game_settings_xml(root: &Path, tier: &TierPlan, s: &LauncherSettings) {
         ("advancedGraphics/shadowParticleShadows", "false"),
         ("advancedGraphics/shadowAlphaTintedShadows", "false"),
         ("advancedGraphics/ssroSampleCount", "1"),
-        ("advancedGraphics/waterReflectionResX", "256"),
-        ("advancedGraphics/waterReflectionResY", "128"),
+        ("advancedGraphics/waterReflectionResX", "512"),
+        ("advancedGraphics/waterReflectionResY", "256"),
         ("advancedGraphics/manualMipBias", "-0.500000"),
         // Avoid double-sharpening jagged edges when FSR 3 RCAS is already active.
         ("advancedGraphics/sharpenEnabled", if rcas_active { "false" } else { "true" }),

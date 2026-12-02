@@ -481,6 +481,7 @@ pub fn build_tier_plan(root: &Path, hw: &HardwareInfo, s: &LauncherSettings) -> 
         ("VICTORY_WINDOW_TAILS", "1"),
         ("VICTORY_POOL_SMALL", "1"),
         ("VICTORY_WIDE_MERGE", "1"),
+        ("VICTORY_SUBMIT_SPLIT", "1"),
         ("VICTORY_PORT_CBV", "1"),
         ("VICTORY_PORT_CBV_SHADOW", "2"),
         ("VICTORY_FSR_4K", "performance"),

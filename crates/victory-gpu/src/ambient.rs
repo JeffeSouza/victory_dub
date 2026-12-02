@@ -470,6 +470,12 @@ uint pack(float3 c) {
     uint3 m = min(uint3(c * scale + 0.5), 511u);
     return m.r | (m.g << 9) | (m.b << 18) | (uint(e) << 27);
 }
+float scrub1(float x) {
+    return (isnan(x) || isinf(x)) ? 0.0 : max(x, 0.0);
+}
+float3 scrub3(float3 v) {
+    return float3(scrub1(v.x), scrub1(v.y), scrub1(v.z));
+}
 [RootSignature(RS)]
 [numthreads(8, 8, 1)]
 void raise(uint3 at : SV_DispatchThreadID) {
@@ -532,9 +538,8 @@ void raise(uint3 at : SV_DispatchThreadID) {
     found = all + 1.2 * float3(dot(sr.xyz, n), dot(sg.xyz, n), dot(sb.xyz, n)) / sum;
     found = clamp(found, 0.2 * all, 2.5 * all);
     found = lerp(found, cells[CELLS].rgb, 0.2) * level * open;
-    found = (isnan(found) || isinf(found)) ? 0.0 : max(found, 0.0);
-    float3 was = unpack(light[p]);
-    was = (isnan(was) || isinf(was)) ? 0.0 : max(was, 0.0);
+    found = scrub3(found);
+    float3 was = scrub3(unpack(light[p]));
     if (is_probe_garbage(was)) was = 0.0;
     float left = dot(was, LUMA);
     // What the program left counts as far as it can be true: the sky's light

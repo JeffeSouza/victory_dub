@@ -218,6 +218,16 @@ impl Ranges {
     fn whole(&self, size: u64) -> bool {
         self.0.get(&0) == Some(&size)
     }
+
+    /// True if at least one single contiguous free span can hold `len` bytes
+    /// aligned to `align` without growing the pool.
+    fn has_fit(&self, len: u64, align: u64) -> bool {
+        let align = align.max(1);
+        self.0.iter().any(|(&start, &size)| {
+            let at = start.next_multiple_of(align);
+            at.checked_add(len).is_some_and(|end| end <= start + size)
+        })
+    }
 }
 
 /// A part of a block.
@@ -442,6 +452,17 @@ impl<B: Clone> Pool<B> {
         self.rested(now);
         self.blocks() as u64 * BLOCK - self.unavailable
     }
+
+    fn has_contiguous_room(&mut self, len: u64, align: u64, now: u64) -> bool {
+        if len == 0 || len > BLOCK / 2 {
+            return false;
+        }
+        self.rested(now);
+        self.blocks
+            .iter()
+            .flatten()
+            .any(|b| b.free_bytes >= len && b.free.has_fit(len, align))
+    }
 }
 
 /// A mapped upload buffer's memory.
@@ -462,6 +483,13 @@ fn lock<T>(m: &'static Mutex<T>) -> std::sync::MutexGuard<'static, T> {
 /// contiguous allocation of that size fits.
 pub(crate) fn texture_room() -> u64 {
     lock(&TEXTURES).reusable_bytes(now())
+}
+
+/// True if an existing texture pool block already has a single contiguous free
+/// span of at least `len` bytes aligned to `align`, so an upload can reuse
+/// existing VRAM with zero new 64 MiB WDDM heap allocations.
+pub(crate) fn texture_fits(len: u64, align: u64) -> bool {
+    lock(&TEXTURES).has_contiguous_room(len, align, now())
 }
 
 /// For the memory line: blocks of textures and of staging buffers, in MiB.

@@ -463,6 +463,11 @@ fn apply_game_settings_xml(root: &Path, tier: &TierPlan, s: &LauncherSettings) {
         ("advancedGraphics/waterReflectionSSR", "false"),
         ("advancedGraphics/grassLod", "0.550000"),
         ("advancedGraphics/decorationResolutionShift", "2"),
+        ("advancedGraphics/lodScale", "0.700000"),
+        ("advancedGraphics/smallCullThreshold", "1.600000"),
+        ("advancedGraphics/vehicleLodBias", "0.500000"),
+        ("advancedGraphics/maxTexUpgradesPerFrame", "3"),
+        ("advancedGraphics/texLodScale_Global", "1.250000"),
         ("advancedGraphics/manualMipBias", "-0.500000"),
         // Avoid double-sharpening jagged edges when FSR 3 RCAS is already active.
         ("advancedGraphics/sharpenEnabled", if rcas_active { "false" } else { "true" }),

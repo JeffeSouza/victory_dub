@@ -399,11 +399,10 @@ pub(crate) fn compute_vram_policy(
             // Maintain strict monotonic separation (`keep < reclaim < room`) so
             // 8 GB cards never deadlock between eviction and texture admission:
             // non-texture render targets + buffers hold ~3.6–4.0 GB on Series S,
-            // so `room_pct = 90` (~6.3 GB on a 7.0 GB budget) lets idle distant
-            // textures evict at 74% and immediately recycle pool slots for fresh
-            // trees/NPC faces/walls without overflowing DXGI budget (95% hard cap).
-            texture_keep_percent: 74,
-            texture_room_percent: 90,
+            // so `room_pct = 88` (~6.15 GB on a 7.0 GB budget) lets idle distant
+            // textures evict at 72% and recycle pool slots before WDDM PCIe paging.
+            texture_keep_percent: 72,
+            texture_room_percent: 88,
             targets_room_mb: 1024,
             card_buffers_min_kb: 512,
             card_buffers_max_mb: (budget_mb / 8).clamp(512, 768),
@@ -411,8 +410,8 @@ pub(crate) fn compute_vram_policy(
             card_windows_percent: 72,
             windows_bar_mb: 0,
             windows_bar_percent: 72,
-            pool_reclaim_percent: 87,
-            pool_spare_kept: 3,
+            pool_reclaim_percent: 84,
+            pool_spare_kept: 2,
             staging_nonlocal_cap_mb: if tight_host_ram { 128 } else { 512 },
             window_budget_mb: if tight_host_ram { 96 } else { 256 },
         },
@@ -702,8 +701,8 @@ mod tests {
         assert!(p12.texture_keep_percent <= p16_16ram.texture_keep_percent);
         assert!(p16_16ram.texture_keep_percent < p16_32ram.texture_keep_percent);
         assert!(p16_32ram.texture_keep_percent < p24.texture_keep_percent);
-        assert_eq!(p8.texture_keep_percent, 74);
-        assert_eq!(p8.texture_room_percent, 90);
+        assert_eq!(p8.texture_keep_percent, 72);
+        assert_eq!(p8.texture_room_percent, 88);
         assert!(p8.texture_keep_percent < p8.pool_reclaim_percent);
         assert!(p8.pool_reclaim_percent < p8.texture_room_percent);
         assert_eq!(p8.targets_room_mb, 1024);

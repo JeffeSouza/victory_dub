@@ -1906,16 +1906,15 @@ pub(crate) fn pressure_levels() -> u32 {
 }
 
 /// Whether the card has room for a mip-reduced first upload (`VICTORY_PRESSURE_LEVELS`)
-/// without pushing DXGI VRAM past budget: allowed while raw VRAM is under 98% of
-/// budget, OR while `pool_tex` already holds >= 16 MiB (and >= `bytes`) of free
-/// slices so the upload reuses existing pool memory with zero new WDDM heaps.
+/// without pushing DXGI VRAM past budget: allowed while raw VRAM is under 93% of
+/// budget, OR while an existing `pool_tex` block has a real contiguous free span
+/// for `bytes` (zero new 64 MiB WDDM heaps).
 #[cfg(windows)]
 pub(crate) fn pressure_room(memory: Option<[u64; 4]>, bytes: u64) -> bool {
     match memory {
         Some([budget, used, ..]) => {
-            let pool_free = crate::pool::texture_room();
-            used.saturating_add(bytes) < budget / 100 * 98
-                || pool_free >= (16 << 20).max(bytes)
+            used.saturating_add(bytes) < budget / 100 * 93
+                || crate::pool::texture_fits(bytes, 65536)
         }
         None => true,
     }
@@ -1969,21 +1968,17 @@ fn room_now(memory: Option<[u64; 4]>) -> bool {
             // room for them (`crate::shadow::ram_tight`).
             let percent = if crate::shadow::ram_tight() { room_percent().saturating_sub(3) } else { room_percent() };
             let pool_free = crate::pool::texture_room();
-            // Fast-path reuse of already-allocated free slices inside `pool_tex`:
-            // - With >= 64 MiB free in the pool, reuse freely up to 99% of DXGI
-            //   budget (uploads fit in existing blocks with zero new WDDM heaps,
-            //   preventing false `null_no_room` green trees and 20k/s refusal
-            //   storms when 120-220 MiB of free slices sit idle inside `pool_tex`).
-            // - With >= 16 MiB free, reuse up to 96% of DXGI budget.
-            if (pool_free >= (64 << 20) && used < budget / 100 * 99)
-                || (pool_free >= (16 << 20) && used < budget / 100 * 96)
+            // Fast-path reuse of already-allocated contiguous free spans inside
+            // `pool_tex`: unlike aggregate `pool_free`, `texture_fits` guarantees
+            // reuse without allocating a new 64 MiB WDDM heap when fragmented.
+            if (used < budget / 100 * 95 && crate::pool::texture_fits(4 << 20, 65536))
+                || (used < budget / 100 * 93 && crate::pool::texture_fits(1 << 20, 65536))
             {
                 return true;
             }
-            // Enforce the raw DXGI VRAM ceiling (93%) when the texture pool has
-            // <256 MiB free so adding a 64 MiB WDDM block stays <= ~94-95% of
-            // `vram_budget_mb` without falling back to unpooled committed heaps.
-            (pool_free >= (256 << 20) || used < budget / 100 * 93)
+            // Hard DXGI VRAM ceiling (92%) when allocating new 64 MiB WDDM heaps
+            // so fast city streaming never spills into PCIe shared memory.
+            used < budget / 100 * 92
                 && used.saturating_sub(pool_free)
                     + crate::shadow::card_room_kept()
                     + targets_room_kept()

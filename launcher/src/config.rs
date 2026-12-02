@@ -469,7 +469,7 @@ pub fn build_tier_plan(root: &Path, hw: &HardwareInfo, s: &LauncherSettings) -> 
         ("VICTORY_MEMORY_MAP", "0"),
         ("VICTORY_FILE_PHYSICAL", "auto"),
         ("VICTORY_STAGING_BAR", "0"),
-        ("VICTORY_SEND_BAR", "0"),
+        ("VICTORY_SEND_BAR", "1"),
         ("VICTORY_VIEW_HEAP_BITS", "22"),
         ("VICTORY_SKIP_PIPELINES", "240cb516c1af0bc3"),
         ("VICTORY_KBM_PC", "1"),
@@ -538,8 +538,8 @@ pub fn build_tier_plan(root: &Path, hw: &HardwareInfo, s: &LauncherSettings) -> 
                 // On 8 GB GPUs, keep loose windows out of VRAM even on High so
                 // `pool_tex` keeps the full ~2.6 GB texture budget (prevents
                 // `null_no_room` flat green distant trees).
-                env.insert("VICTORY_TEXTURE_KEEP_PERCENT".into(), "72".into());
-                env.insert("VICTORY_TEXTURE_ROOM_PERCENT".into(), "88".into());
+                env.insert("VICTORY_TEXTURE_KEEP_PERCENT".into(), "65".into());
+                env.insert("VICTORY_TEXTURE_ROOM_PERCENT".into(), "78".into());
                 env.insert("VICTORY_CARD_ROOM_FOR_TARGETS_MB".into(), "1024".into());
                 env.insert("VICTORY_WINDOWS_BAR_MB".into(), "0".into());
                 env.insert("VICTORY_CARD_WINDOWS_MB".into(), "0".into());
@@ -547,8 +547,8 @@ pub fn build_tier_plan(root: &Path, hw: &HardwareInfo, s: &LauncherSettings) -> 
         }
         "Medium" => {
             env.insert("VICTORY_TEXTURE_MAX".into(), "1024".into());
-            env.insert("VICTORY_TEXTURE_ROOM_PERCENT".into(), "90".into());
-            env.insert("VICTORY_TEXTURE_KEEP_PERCENT".into(), if hw.vram_gb <= 10 { "74" } else { "80" }.into());
+            env.insert("VICTORY_TEXTURE_ROOM_PERCENT".into(), if hw.vram_gb <= 10 { "78" } else { "90" }.into());
+            env.insert("VICTORY_TEXTURE_KEEP_PERCENT".into(), if hw.vram_gb <= 10 { "65" } else { "80" }.into());
             env.insert("VICTORY_CARD_BUFFERS_MB".into(), if hw.vram_gb <= 10 { "512" } else { "1024" }.into());
             env.insert("VICTORY_CARD_WINDOWS_MB".into(), if hw.vram_gb <= 10 { "0" } else { "768" }.into());
             env.insert("VICTORY_CARD_WINDOWS_PERCENT".into(), "70".into());
@@ -562,8 +562,8 @@ pub fn build_tier_plan(root: &Path, hw: &HardwareInfo, s: &LauncherSettings) -> 
             // textures evict earlier and continuously recycle pool slots for fresh
             // trees/NPC faces/walls without deadlocking below the Series S baseline.
             env.insert("VICTORY_TEXTURE_MAX".into(), "1024".into());
-            env.insert("VICTORY_TEXTURE_KEEP_PERCENT".into(), "72".into());
-            env.insert("VICTORY_TEXTURE_ROOM_PERCENT".into(), "88".into());
+            env.insert("VICTORY_TEXTURE_KEEP_PERCENT".into(), "65".into());
+            env.insert("VICTORY_TEXTURE_ROOM_PERCENT".into(), "78".into());
             env.insert("VICTORY_TEXTURE_STAGE_MB".into(), "64".into());
             env.insert("VICTORY_CARD_BUFFERS_MIN_KB".into(), "128".into());
             env.insert("VICTORY_CARD_BUFFERS_MB".into(), "512".into());

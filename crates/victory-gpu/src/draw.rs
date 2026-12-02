@@ -3688,6 +3688,16 @@ impl State {
             once!("a dispatch with a graphics pipeline");
             return;
         }
+        // With RT off (`!builder_runs()`), every reflection ray misses anyway;
+        // skipping `CS_RayMiss` saves both the miss pass and `cap_reflect` on
+        // the GPU and avoids sky/neon reflection sparkles (`VICTORY_RAYMISS_KEEP=1` runs it).
+        if !crate::pipeline::builder_runs()
+            && p.stages.first().and_then(|s| s.shader.ambient) == Some(crate::ambient::Role::Reflect)
+            && !std::env::var_os("VICTORY_RAYMISS_KEEP").is_some_and(|v| v == "1")
+        {
+            once!("reflections' miss program left out with RT off (VICTORY_RAYMISS_KEEP=1 runs it)");
+            return;
+        }
         if !self.bind(list, p, true) {
             DROPPED.fetch_add(1, Ordering::Relaxed);
             // A stage of the structure builder that cannot be bound is a

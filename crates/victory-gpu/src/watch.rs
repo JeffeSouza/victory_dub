@@ -2519,6 +2519,12 @@ impl Blocks {
         self.word(block / 64) >> (block % 64) & 1 != 0
     }
 
+    /// Whether every block of `[first, last)` is set (64 blocks at a time
+    /// instead of one block at a time under the guards lock).
+    fn all(&self, first: usize, last: usize) -> bool {
+        first >= last || self.0.all(first, last)
+    }
+
     /// Whether it was not there.
     fn insert(&self, block: usize) -> bool {
         self.0.set_was(block) == Some(false)
@@ -3023,7 +3029,7 @@ fn guard(start: usize, end: usize) -> Option<Vec<usize>> {
     // takes the block out of the set, and it is looked at as any other.
     let unsure: Vec<usize> = {
         let of = |g: &Guards| -> Option<Vec<usize>> {
-            if g.clean.range(first..last).count() == last - first && !BESIDE.any(first, last) {
+            if g.clean.all(first, last) && !BESIDE.any(first, last) {
                 return None;
             }
             Some(g.absent.range(first..last).filter(|block| !g.held.contains(*block)).collect())

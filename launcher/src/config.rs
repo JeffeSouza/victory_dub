@@ -121,7 +121,10 @@ pub struct TierPlan {
 pub fn detect_runtime_root() -> PathBuf {
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
-            if dir.join("victory.ini").exists() || dir.join("fidelityfx").exists() {
+            if dir.join("victory.ini").exists()
+                || dir.join("fidelityfx").exists()
+                || dir.join("victory.exe").exists()
+            {
                 return dir.to_path_buf();
             }
         }
@@ -135,6 +138,12 @@ pub fn detect_runtime_root() -> PathBuf {
 
 pub fn detect_custom_exe() -> PathBuf {
     if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            let local = dir.join("victory.exe");
+            if local.exists() {
+                return local;
+            }
+        }
         // C:\GTA\victory-amd-jeff\launcher\target\release\victory-launcher.exe -> ..\..\..\target\release\victory.exe
         for ancestor in exe.ancestors().skip(1) {
             let candidate = ancestor.join("target").join("release").join("victory.exe");
@@ -200,17 +209,19 @@ pub fn load_settings(root: &Path) -> LauncherSettings {
     }
 
     if s.game_dir.is_empty() || !Path::new(&s.game_dir).join(GAME_EXE_NAME).exists() {
+        let mut found = None;
         let fallbacks = [
-            PathBuf::from(r""),
-            root.parent().unwrap_or(root).to_path_buf(),
             root.to_path_buf(),
+            root.parent().unwrap_or(root).to_path_buf(),
+            PathBuf::from(r""),
         ];
         for cand in fallbacks {
             if cand.join(GAME_EXE_NAME).exists() {
-                s.game_dir = cand.to_string_lossy().to_string();
+                found = Some(cand.to_string_lossy().to_string());
                 break;
             }
         }
+        s.game_dir = found.unwrap_or_default();
     }
     s
 }
@@ -526,8 +537,8 @@ pub fn build_tier_plan(root: &Path, hw: &HardwareInfo, s: &LauncherSettings) -> 
                 // On 8 GB GPUs, keep loose windows out of VRAM even on High so
                 // `pool_tex` keeps the full ~2.6 GB texture budget (prevents
                 // `null_no_room` flat green distant trees).
-                env.insert("VICTORY_TEXTURE_KEEP_PERCENT".into(), "74".into());
-                env.insert("VICTORY_TEXTURE_ROOM_PERCENT".into(), "90".into());
+                env.insert("VICTORY_TEXTURE_KEEP_PERCENT".into(), "72".into());
+                env.insert("VICTORY_TEXTURE_ROOM_PERCENT".into(), "88".into());
                 env.insert("VICTORY_CARD_ROOM_FOR_TARGETS_MB".into(), "1024".into());
                 env.insert("VICTORY_WINDOWS_BAR_MB".into(), "0".into());
                 env.insert("VICTORY_CARD_WINDOWS_MB".into(), "0".into());
@@ -550,8 +561,8 @@ pub fn build_tier_plan(root: &Path, hw: &HardwareInfo, s: &LauncherSettings) -> 
             // textures evict earlier and continuously recycle pool slots for fresh
             // trees/NPC faces/walls without deadlocking below the Series S baseline.
             env.insert("VICTORY_TEXTURE_MAX".into(), "1024".into());
-            env.insert("VICTORY_TEXTURE_KEEP_PERCENT".into(), "74".into());
-            env.insert("VICTORY_TEXTURE_ROOM_PERCENT".into(), "90".into());
+            env.insert("VICTORY_TEXTURE_KEEP_PERCENT".into(), "72".into());
+            env.insert("VICTORY_TEXTURE_ROOM_PERCENT".into(), "88".into());
             env.insert("VICTORY_TEXTURE_STAGE_MB".into(), "64".into());
             env.insert("VICTORY_CARD_BUFFERS_MIN_KB".into(), "128".into());
             env.insert("VICTORY_CARD_BUFFERS_MB".into(), "512".into());

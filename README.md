@@ -40,7 +40,7 @@ Em relação ao victory-amd, organizado pelas "waves" de mudança (cada uma é u
 
 **Waves 1–6: desempenho em RDNA2 e barreiras**
 - Wave 1: port do VIctory-AMD-4K (cache lock-free de views, cópias mais leves, readback de texturas assíncrono) e do VIctory-Near (culling por distância), áudio com MMCSS Pro Audio, watchdog desligado.
-- Waves 2–3: barreiras D3D12 por recurso (`VICTORY_SCOPED_BARRIERS`) com um parser das *enhanced barriers* do jogo, nitidez RCAS no FSR 3 (`VICTORY_FSR_SHARP`) e threads calibradas para P-cores.
+- Waves 2–3: barreiras D3D12 por recurso (`VICTORY_SCOPED_BARRIERS=1`, desligado por padrão desde a v1.0.1: fazia a névoa piscar em cores fortes olhando para o sol, sem ganho medido) com um parser das *enhanced barriers* do jogo, nitidez RCAS no FSR 3 (`VICTORY_FSR_SHARP`) e threads calibradas para P-cores.
 - Waves 4–6: correção de texturas pretas em 8 GB (reuso de fatias livres do pool de VRAM), reserva de VRAM pelo DXGI, alocação de cópias sem trava, DSP de áudio com AVX2+FMA, filtro de sondas de iluminação com brilho neon.
 
 **Waves 7–13: memória em placas de 8 GB**

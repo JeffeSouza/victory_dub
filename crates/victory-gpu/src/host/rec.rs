@@ -37,12 +37,19 @@ struct Held(Vec<D3D12_RESOURCE_BARRIER>);
 unsafe impl Send for Held {}
 
 /// Whether scoped D3D12 UAV barriers & read-to-read buffer barrier elision
-/// are active (`VICTORY_SCOPED_BARRIERS`, on unless `0`). Replaces global
+/// are active (`VICTORY_SCOPED_BARRIERS=1`, off by default). Replaces global
 /// `UAV(NULL)` full-GPU pipeline flushes with resource-scoped UAV barriers
-/// whenever the target host buffer is known.
+/// whenever the target host buffer is known. Off by default: on, the title's
+/// air scattering flickers in strong colours looking towards the sun (a pass
+/// reads what another has not finished writing), and an RX 6600 measured no
+/// faster with it.
 pub(crate) fn scoped_barriers() -> bool {
+    // (The tests cover the scoped path itself.)
+    if cfg!(test) {
+        return true;
+    }
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_SCOPED_BARRIERS").is_none_or(|v| v != "0"))
+    *ON.get_or_init(|| std::env::var_os("VICTORY_SCOPED_BARRIERS").is_some_and(|v| v == "1"))
 }
 
 /// Since the last frame-rate line: barrier calls asked for while held, and

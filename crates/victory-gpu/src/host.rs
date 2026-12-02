@@ -10232,20 +10232,38 @@ impl Batch {
         let _flush = crate::timeline::span("refreshes of copies");
         let started = std::time::Instant::now();
         let before = [0, 2].map(|i| PREPARING[i].load(Ordering::Relaxed));
-        // Those known to copy nothing are said so here, unless they are very
-        // many: then beside the others.
+        // Those known to copy nothing are left out before the write watch is
+        // asked ahead, so their ranges are not asked about (Leila Patch 0030).
         const FEW: usize = 256;
         let mut spans = spans;
-        // (Renderer port #6: on the threads beside, whatever their number.)
-        let many = spans.len() > FEW || crate::watch::port_guard_plan() && spans.len() + due.len() >= 4;
-        if !many {
+        let all = spans.len();
+        if all <= FEW {
             let _known = crate::timeline::span("refreshes in front: those known to copy nothing");
-            #[cfg(feature = "diagnostics")]
-            let all = spans.len();
             spans.retain(|(shadow, from, to)| !shadow.nothing_new(*from, *to - *from));
-            #[cfg(feature = "diagnostics")]
-            FLUSHES[2].fetch_add((all - spans.len()) as u64, Ordering::Relaxed);
+        } else {
+            let _known = crate::timeline::span("refreshes in front: parallel nothing_new");
+            let shared = std::sync::Arc::new(std::mem::take(&mut spans));
+            let nothing: std::sync::Arc<Vec<std::sync::atomic::AtomicBool>> =
+                std::sync::Arc::new((0..all).map(|_| std::sync::atomic::AtomicBool::new(false)).collect());
+            {
+                let (shared, nothing) = (shared.clone(), nothing.clone());
+                crate::shadow::wide_each(all, move |i| {
+                    let (shadow, from, to) = &shared[i];
+                    if shadow.nothing_new(*from, *to - *from) {
+                        nothing[i].store(true, Ordering::Relaxed);
+                    }
+                });
+            }
+            spans = std::sync::Arc::try_unwrap(shared).unwrap_or_else(|s| (*s).clone());
+            let mut at = 0usize;
+            spans.retain(|_| {
+                let keep = !nothing[at].load(Ordering::Relaxed);
+                at += 1;
+                keep
+            });
         }
+        #[cfg(feature = "diagnostics")]
+        FLUSHES[2].fetch_add((all - spans.len()) as u64, Ordering::Relaxed);
         let ahead = spans.len() > 1;
         if ahead {
             let _p2_rfa = crate::phase2_prof::span(crate::phase2_prof::t::RF_ASK_AHEAD);
@@ -10262,11 +10280,6 @@ impl Batch {
                 return;
             };
             let (shadow, from, to) = &spans[i];
-            if many && shadow.nothing_new(*from, *to - *from) {
-                #[cfg(feature = "diagnostics")]
-                FLUSHES[2].fetch_add(1, Ordering::Relaxed);
-                return;
-            }
             let _p2_rfb = crate::phase2_prof::span(crate::phase2_prof::t::RF_BUF_UPD);
             Self::update_untimed(shadow, *from, *to);
         });

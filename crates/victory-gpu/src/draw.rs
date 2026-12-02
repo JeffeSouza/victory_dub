@@ -3740,6 +3740,7 @@ impl State {
         // SAFETY: an open list with everything set.
         crate::phase2_prof::inc(crate::phase2_prof::c::COM_DISPATCH);
         unsafe { list.list.Dispatch(x, y, z) };
+        record_compute_sample(&p.name, [x, y, z], p.stages.first().and_then(|s| s.translated().threads));
         self.buffers_written();
         DISPATCHED.fetch_add(1, Ordering::Relaxed);
         if let Some(role) = p.stages.first().and_then(|s| s.shader.ambient)
@@ -5538,6 +5539,68 @@ impl State {
             DRAWN.fetch_add(1, Ordering::Relaxed);
         }
         true
+    }
+}
+
+/// Lightweight 1-in-240-frames compute dispatch profiler (active only when
+/// `VICTORY_CARD_SPANS=1`). Logs the top 12 compute pipelines by threadgroup
+/// volume so we can see what the heaviest GPU submissions are dispatching.
+#[cfg(windows)]
+fn record_compute_sample(name: &str, groups: [u32; 3], threads: Option<[u32; 3]>) {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if !*ON.get_or_init(|| std::env::var_os("VICTORY_CARD_SPANS").is_some_and(|v| v == "1")) {
+        return;
+    }
+    let frame = crate::frame::current();
+    // Sample only 1 frame every 240 frames (and skip startup frames < 1500).
+    if frame < 1500 || frame % 240 != 0 {
+        return;
+    }
+    struct Entry {
+        calls: u32,
+        total_groups: u64,
+        max_xyz: [u32; 3],
+        threads: [u32; 3],
+    }
+    static STATE: std::sync::OnceLock<std::sync::Mutex<(u64, std::collections::HashMap<String, Entry>)>> =
+        std::sync::OnceLock::new();
+    let Ok(mut st) = STATE.get_or_init(|| std::sync::Mutex::new((0, std::collections::HashMap::new()))).try_lock() else {
+        return;
+    };
+    if st.0 != frame {
+        if st.0 != 0 && !st.1.is_empty() {
+            let mut items: Vec<_> = st.1.drain().collect();
+            items.sort_by(|a, b| b.1.total_groups.cmp(&a.1.total_groups));
+            let mut line = String::new();
+            for (i, (k, e)) in items.into_iter().take(12).enumerate() {
+                if i > 0 {
+                    line.push_str(" | ");
+                }
+                let _ = std::fmt::Write::write_fmt(
+                    &mut line,
+                    format_args!(
+                        "{k}: {}x {}grp max={}x{}x{} t={}x{}x{}",
+                        e.calls, e.total_groups, e.max_xyz[0], e.max_xyz[1], e.max_xyz[2],
+                        e.threads[0], e.threads[1], e.threads[2]
+                    ),
+                );
+            }
+            tracing::info!(frame = st.0, "compute dispatch profile (top 12 by groups): {line}");
+        }
+        st.0 = frame;
+    }
+    let g = u64::from(groups[0]) * u64::from(groups[1]) * u64::from(groups[2]);
+    let t = threads.unwrap_or([0, 0, 0]);
+    let e = st.1.entry(name.to_string()).or_insert(Entry {
+        calls: 0,
+        total_groups: 0,
+        max_xyz: groups,
+        threads: t,
+    });
+    e.calls += 1;
+    e.total_groups += g;
+    if g > u64::from(e.max_xyz[0]) * u64::from(e.max_xyz[1]) * u64::from(e.max_xyz[2]) {
+        e.max_xyz = groups;
     }
 }
 

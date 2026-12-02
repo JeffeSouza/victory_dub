@@ -460,6 +460,9 @@ fn apply_game_settings_xml(root: &Path, tier: &TierPlan, s: &LauncherSettings) {
         ("advancedGraphics/ssroSampleCount", "1"),
         ("advancedGraphics/waterReflectionResX", "512"),
         ("advancedGraphics/waterReflectionResY", "256"),
+        ("advancedGraphics/waterReflectionSSR", "false"),
+        ("advancedGraphics/grassLod", "0.550000"),
+        ("advancedGraphics/decorationResolutionShift", "2"),
         ("advancedGraphics/manualMipBias", "-0.500000"),
         // Avoid double-sharpening jagged edges when FSR 3 RCAS is already active.
         ("advancedGraphics/sharpenEnabled", if rcas_active { "false" } else { "true" }),

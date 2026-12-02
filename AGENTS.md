@@ -1,90 +1,107 @@
-# AGENTS.md — RAZDA4A XEN (`dev` source branch)
+# AGENTS.md — Victory Dub
 
-Autonomous engineering manual for AI coding agents working in parallel chats on this repo.
-**Target hardware baseline:** Ryzen 5 5600 (6C/12T) · Radeon RX 9060 XT 16 GB · **16 GB RAM** · **Windows 10 (19045)**.
+Manual for AI coding agents working on this repository.
 
-## Autonomous End-to-End Protocol
+**Victory Dub** is a fork of [eikkapine/victory-amd](https://github.com/eikkapine/victory-amd) (itself a fork of VIctory): a layer that runs Xbox Series titles on PC through D3D12, tuned for **8 GB AMD Radeon cards**.
 
-1. **Self-isolate in a fresh Git worktree (FIRST step, before any edit):**
-   ```powershell
-   git fetch xen dev
-   git worktree add ../wt-<short-slug> -b feat/<short-slug> xen/dev
-   cd ../wt-<short-slug>
-   ```
-   Check `git worktree list` first to avoid colliding with another active chat's folder, branch, or hot file (`host.rs`).
-2. **Build & test using shared `CARGO_TARGET_DIR`:**
-   Use the shared `CARGO_TARGET_DIR` so parallel Rust builds queue safely instead of exhausting 16 GB RAM. Never run `cargo`/`rustc`/`dotnet build` while `RAZDA4A_XEN.exe` or `victory.exe` is running.
-3. **Wait politely for `heavy.lock` before running GPU tests/benchmarks:**
-   Only ONE chat may run the runtime binary or `warm` at a time. Check the workspace's `heavy.lock`, or the environment variable that overrides that path (the `VICTORY` prefix plus `HEAVY_LOCK`), and active GPU runtime processes. Never kill another chat's benchmark.
-4. **Verify via controlled A/B benchmark (Native FPS separate from FG):**
-   Always measure pure **Native FPS (FG OFF)** separately from **Displayed FPS (FG 2x)** on identical warm-cache runs; confirm `0` errors, `0` OOMs, and record exact verdicts in `docs/reports/checkpoint-NN.md`. If an experiment regresses, reject or revert cleanly.
-5. **Follow README & Documentation Rules (`docs/README-RULES.md`):**
-   - **Strictly 2 languages only:** English (`README.md`, `docs/en/`) and Russian (`README.ru.md`, `docs/ru/`). Never re-add `zh`/`es`/`pt-BR`.
-   - **Separate `main` vs `dev` READMEs:** `main` is the compact end-user release page (~65–85 lines, About + `main`/`dev` split near the top, deep tables/FAQ/changelog in `docs/{en,ru}/`); `dev` is the developer & self-builder manual. **Never copy `dev` README onto `main` or vice-versa.**
-   - **Mandatory `main` README sync on every push to `main`:** every `main` release push MUST update `README.md`, `README.ru.md`, `WAVE.json`, `SHA256SUMS.txt`, and affected `docs/{en,ru}/*.md` together. Never hardcode SHA-256 hashes inside README prose — link to `SHA256SUMS.txt`.
-6. **Land cleanly (parallel-safe, NO force-push!) & clean up:**
-   - Run `cargo test --offline --locked -p xtask` and `cargo xtask policy` (must pass `100%`).
-   - Commit atomically (`one commit = one change`) as `Jeffe <13854363+JeffeSouza@users.noreply.github.com>` (the repo's local `git config`; do not override it with `--author`). Never commit under `RAZDA4A XEN` or a personal e-mail address.
-   - `git fetch xen dev && git rebase xen/dev` -> push feature branch (`git push -u xen feat/<short-slug>`). Never `git push --force` to `dev` or `main`.
-   - **Never push to `main` without explicit owner approval.** When promoting an approved release to `main`, update `RAZDA4A_XEN.exe`, `RAZDA4A XEN Launcher.exe`, `presets\*.bat` (UTF-8 without BOM), `WAVE.json`, `SHA256SUMS.txt`, and the user-facing `main` EN/RU `README*.md` + `docs/{en,ru}/*.md`.
+**Reference machine (all measurements):** Intel i5-12600K · Radeon RX 6600 8 GB (RDNA2, gfx1032, ReBAR on) · 32 GB DDR4 · Windows 11.
+
+**Goal:** a steady 30 FPS native (no frame generation) without lowering graphics. Keep looking for real fixes; do not give up at the first wall, but report honestly when a lever is measured and does not pay.
+
+## Repository and branches
+
+| Remote | Repository | Use |
+|---|---|---|
+| `dub` | `JeffeSouza/victory_dub` | This fork. Push `jeff-main` to `dub/main`. Releases live here. |
+| `origin` | `eikkapine/victory-amd` | Upstream. Read-only: fetch, compare, port. |
+
+- Work on the local branch `jeff-main`; publish with `git push dub jeff-main:main`.
+- Ports from other forks (jaxe, Darner, Foxhound, Leila, RAZDA4A-XEN, …) are welcome when their license is GPL-compatible: credit the source in the commit message and in the README credits.
+
+## Workflow
+
+1. **Read before changing.** Find the code path, the switch that guards it and the log line that measures it.
+2. **New behaviour goes behind a switch, off by default** (`VICTORY_<NAME>=1`), unless it fixes a bug with no measured cost.
+3. **Build** (MSVC toolchain only, never `-gnu`). Never build while the game (`victory.exe`) is running: ask the user to close it.
+4. **Test:** `cargo test --offline --locked -p xtask` plus the targeted crate tests below. Zero new warnings.
+5. **Install for the user's test:** copy `target\release\victory.exe` into the user's game folder, keeping a backup of the previous exe beside it (`*.exe.bak`). Turn a switch on by appending it to the `Extra=` line of `victory.ini` (`;`-separated), after backing the ini up.
+6. **The user plays; you read the logs.** The agent never launches the game. Each session writes `logs\run-*.log`, `frames-*.csv` and `settings-*.txt` in the game folder.
+7. **Measure honestly:** compare A/B runs by frame time **within equal draw-count bins** (the heavy city area has 8–9k draws a frame; light areas a few thousand). Report native FPS and frame-generation FPS separately. Check for errors and device removals.
+8. **Keep it or revert it.** A change that does not help or breaks the picture is reverted completely (code, exe and ini).
+9. **Commit, then push** when the user asks.
+
+## Commits, pushes and releases
+
+- Commit atomically (`one commit = one change`) as `Jeffe <13854363+JeffeSouza@users.noreply.github.com>` (the repo's local `git config`; do not override it with `--author`). Never commit under `RAZDA4A XEN` or a personal e-mail address. End messages with the `Co-Authored-By` trailer of the agent.
+- Push only when the user asks. Force-push only with explicit approval.
+- Releases are made only when the user asks: `gh release create vX.Y.Z` on `JeffeSouza/victory_dub` with one zip holding `victory.exe`, `Victory-Dub-Launcher.exe` (the built `victory-launcher.exe`, renamed), `fidelityfx\`, `D3D12\`, `LICENSE` and `README.md`. Put the zip's SHA-256 in the release notes.
 
 ## Commands
 
 ```powershell
-# 1. Windows 10 D3D12 Agility SDK (once per fresh checkout)
+# Windows 10 D3D12 Agility SDK (once per fresh checkout; ships in the release zip)
 cargo xtask agility
 
-# 2. Policy & switch-documentation checks (MUST pass before every commit)
+# Policy checks (must not gain new failures)
 cargo test --offline --locked -p xtask
 cargo xtask policy
 
-# 3. Targeted fast unit tests (MSVC toolchain ONLY, NEVER -gnu)
+# Targeted unit tests
 cargo test --offline --locked -p victory-formats --lib texture::
 cargo test --offline --locked -p victory-hle --lib -- xmem:: gameinput::
 cargo test --offline --locked -p victory-gpu --lib -- watch:: host::panel::tests tiles::tests::show_from framegen:: wc::
 
-# 4. Portable x86-64-v3 release build
+# Release build of the runtime (portable x86-64-v3)
 $env:RUSTFLAGS = "-C target-cpu=x86-64-v3"
 cargo build --release --offline --locked -p victory
 
-# 5. Build .NET 8 WPF GUI launcher
-dotnet publish tools\launcher\Razda4aXen.Launcher.csproj -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true
-
-# 6. Pre-warm newly recorded shaders (requires heavy.lock)
-target\release\victory.exe warm --used --jobs 6
+# Launcher (Rust + web UI in launcher\ui)
+cd launcher; cargo build --release
 ```
 
-## Boundaries
+Known policy failures that predate this fork's work (do not "fix" them by deleting files): `crates/victory-shader/src/emit/lower.rs` is over the size limit, and `launcher/ui/app.js`, `index.html`, `styles.css` are not on the file-type allowlist.
 
-### Always
-- Follow [`docs/README-RULES.md`](docs/README-RULES.md) on every `dev` and `main` documentation change.
-- Run `cargo test --offline --locked -p xtask` + targeted crate tests before every commit; keep zero new warnings.
-- Report Native FPS and Frame Generation FPS strictly separately.
-- Preserve `LICENSE` (`GPL-3.0-or-later`) and full source availability on `dev`.
+## Shader investigation toolkit
 
-### Ask First
-- Pushing to `main` (always requires explicit owner approval).
-- Modifying `Cargo.toml` or `Cargo.lock` (breaks `--offline --locked` builds).
-- Deleting repositories, force-pushing shared branches, or changing `.github/workflows/ci.yml`.
-- Resolving non-trivial merge conflicts if another parallel chat modified the same lines in `host.rs`.
+- `victory.exe translate --warm <file of 16-hex hashes> <game folder>` with `VICTORY_HOST_WAVE=64` and an empty cache folder: translates only those shaders (about 2 minutes per pass over the game files).
+- `VICTORY_TRANSLATE_ONLY=<hash>` plus `VICTORY_DUMP_MATCH=<dir>;#<hash>` with `translate --list`: saves the title's container (`.cdxil`); `VICTORY_EMIT_DUMP=<dir>` saves the emitted DXIL. `victory.exe shader-info --disasm <dir>` disassembles the console code.
+- Cache entries (`cache\shaders\..`) are keyed by the build fingerprint, not by the shader hash the logs use.
+- Radeon GPU Analyzer (`rga -s dx12 -c gfx1032 --cs-blob <dxil> --rs-bin <root signature>`) gives VGPRs, scratch and ISA size. Translated shaders carry no root signature: compile one with `dxc -T rootsig_1_1` (`CBV_SRV_UAV_HEAP_DIRECTLY_INDEXED | SAMPLER_HEAP_DIRECTLY_INDEXED`, the root constants and the static samplers the shader binds).
+- A diagnostics build's timing run logs "the card's time by command": the per-shader cost list to start from.
 
-### Never
-- Commit proprietary game dumps, executables, shaders, textures, captures, screenshots, or local user paths (`docs/asset-policy.md`, Rule #1).
-- Use trademarked game/studio names, `game_scarlett`, or unrelated third-party fork names in code comments, READMEs, launchers, or docs (always use `your_executable.exe` / `ваш_запускной_файл.exe`).
-- Write nonexistent env var names with the `VICTORY_` prefix inside any `.md` on `dev` (breaks `documented_switches_are_read`).
-- Develop source code directly on `main`, build with `-gnu`, enable `VICTORY_SCALAR_SPLITS=1`, or put `VICTORY_FILE_PHYSICAL` temp files on slow DRAM-less SATA SSDs.
-- Break solved invariants: character faces (`VICTORY_COMPUTE_WAIT_MS=5000`), RDNA4 crash shield (`240cb516c1af0bc3`), FSR 4.1.2 ML (`VICTORY_FSR_PC=1`), HUD-less FSR 3.1.6 FG (`VICTORY_FRAMEGEN_HUDLESS=1`), tearing swapchain (`VICTORY_ALLOW_TEARING=1`, `VICTORY_VSYNC=0`), and 16 GB RAM OOM guards (`PRELUDES`, `recycle_landed`, `VICTORY_SEGMENT_TIGHT=92`).
+## Measured findings (do not redo without a new idea)
 
-## Architecture & Hot Files
+- Heavy area: the card spends ~45–50 ms a frame, spread over ~1,440 shaders of the title; the submit thread 35–60 ms. About 8,500 indirect mesh calls a frame, the pipeline changing every ~2 calls: merging them is not viable.
+- `VICTORY_SCOPED_BARRIERS` stays **off** by default: on, the fog flickered in strong colours when looking at the sun, with no measured gain.
+- `VICTORY_HEAP_TWIN=1` (from Darner): 2–3 ms less GPU time a frame for ~174 MB more VRAM; only for the title build it checks the hash of; needs ReBAR.
+- The indirect-argument clamp (`crate::indirect`, ~2.8 ms in 177 passes a frame) is **mandatory**: the title stores mesh records as `(n, 0, 0)` or with garbage in the last two counts, which the clamp rewrites as `(n, 1, 1)` (`VICTORY_MESH_ONE_DIM`). Reading the title's records directly removed the device within seconds.
+- The heaviest compute shader (`39f0e9ae…`, screen-probe ray activation, 3.2 ms) is ~75k console instructions; translated, the driver gives it 256 VGPRs, scratch and ~1 MB of ISA because the per-lane branches of `crate::structure` (decision 0003) join at blocks with hundreds of predecessors. Taking those branches wave-wide (`structure_wide`) doubled the code. A fix means a new structurisation strategy, for ~2 ms.
+- The other hot computes (`f22a76fc…`, `7b2c3c1d…`, `87df9971…`) compile normally (125–256 VGPRs, little or no scratch).
+- On RDNA, console wave64 compute already runs as native wave64; the two-halves split only applies to 32-lane hosts.
+- WSL does not help (no D3D12 path that is faster). Linux/Proton (Mesa's ACO compiler) is untested.
+
+## Hot files
 
 | Area | Path | Notes |
 |---|---|---|
-| Submit loop, swapchain, OOM & preludes | `crates/victory-gpu/src/host.rs` | Shared hot file — check active worktrees first |
-| FSR 3.1.6 FG & `HUDLessColor` ring | `crates/victory-gpu/src/framegen.rs` | 3-slot RGBA8 HUD-less capture + fallback |
-| Command lists & recycling | `crates/victory-gpu/src/list.rs` | `recycle_landed`, stack `Few<Barrier, 16>`, `write_epoch` |
-| Copy-back & AVX2 diffing | `crates/victory-gpu/src/shadow.rs`, `land.rs` | 128 B AVX2 `vptest`, fused `Shadow::take`, work-stealing `Pool` |
-| Descriptors & placed textures | `crates/victory-gpu/src/descriptor.rs`, `descriptor/host.rs`, `resource.rs` | `canonical_placed`, `DirectSrvCache`, `SrvReadableCache`, 64-sharded `PLACED_TEXTURES` |
-| Async submit queue & CBV | `crates/victory-gpu/src/queue/behind.rs`, `port_cbv.rs` | Unlocked `unfold`, lock-free `wake()`, TLS stats |
-| Physical memory & NVMe backing | `crates/victory-hle/src/modules/xmem.rs` | `VICTORY_FILE_PHYSICAL=1` (`FILE_FLAG_DELETE_ON_CLOSE`) |
-| PC KBM controls & Skip Intro | `crates/victory-hle/src/modules/gameinput.rs`, `bink.rs` | `VICTORY_KBM_PC=1`, `VICTORY_SKIP_INTRO=1` |
-| `.NET 8 WPF` GUI Launcher | `tools/launcher/` | Zero-NuGet dark graphite launcher (`RAZDA4A XEN Launcher.exe`) |
+| Submit loop, swapchain, OOM guards, relay | `crates/victory-gpu/src/host.rs` | Largest shared file |
+| Command lists, title barrier groups | `crates/victory-gpu/src/list.rs`, `host/rec.rs` | `scoped_barriers()` lives in `host/rec.rs` |
+| Indirect execution and its clamp | `crates/victory-gpu/src/draw.rs`, `indirect.rs`, `indirect/batch.rs` | See the finding above |
+| Async submit queue, stall release | `crates/victory-gpu/src/queue/behind.rs`, `queue.rs` | `VICTORY_STALL_FORCE_MS` |
+| Graphics heap twin | `crates/victory-gpu/src/heap_twin.rs`, `crates/victory-hle/src/modules/xmem.rs` | `VICTORY_HEAP_TWIN` |
+| Shader cache | `crates/victory-gpu/src/shader_cache.rs` | `VSH2` entries |
+| Shader translator | `crates/victory-shader/src/structure.rs`, `emit/lower.rs`, `emit/mod.rs` | Any change touches every shader |
+| Launcher | `launcher/src/config.rs`, `launcher/ui/` | Writes `victory.ini`; the Extra box is appended last |
+
+## Documentation
+
+- `README.md` is in **Brazilian Portuguese**, with a one-line English summary at the top. It lists this fork's changes, the switches worth knowing and the measured performance. Update it when a switch or a default changes.
+- Only name `VICTORY_*` switches in Markdown that the code reads: the `documented_switches_are_read` test fails otherwise.
+- `docs/README-RULES.md`, `WAVE.json`, `presets/`, `release/` and `tools/launcher/` (the .NET launcher) come from RAZDA4A-XEN and are not part of this fork's release process; their rules (EN/RU only, `main`/`dev` READMEs) do not apply here.
+
+## Never
+
+- Commit or attach anything from the game: executables, shaders, textures, captures, saves, screenshots (`docs/asset-policy.md`).
+- Write local user paths, the user's e-mail, or trademarked game or studio names in code, commits or docs (use `your_executable.exe`).
+- Modify `Cargo.toml`, `Cargo.lock` or `.github/workflows/ci.yml` without asking.
+- Delete branches, tags, releases or saves without asking.

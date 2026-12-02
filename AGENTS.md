@@ -97,7 +97,7 @@ Known policy failures that predate this fork's work (do not "fix" them by deleti
 
 - `README.md` is in **Brazilian Portuguese**, with a one-line English summary at the top. It lists this fork's changes, the switches worth knowing and the measured performance. Update it when a switch or a default changes.
 - Only name `VICTORY_*` switches in Markdown that the code reads: the `documented_switches_are_read` test fails otherwise.
-- `docs/README-RULES.md`, `WAVE.json`, `presets/`, `release/` and `tools/launcher/` (the .NET launcher) come from RAZDA4A-XEN and are not part of this fork's release process; their rules (EN/RU only, `main`/`dev` READMEs) do not apply here.
+- The RAZDA4A-XEN files that came along (EN/RU README rules, `WAVE.json`, `.bat` presets, the .NET launcher, its issue templates and wave reports) were removed: do not bring them back.
 
 ## Never
 

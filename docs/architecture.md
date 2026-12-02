@@ -1,7 +1,7 @@
 # Architecture
 
 ```
- user's files (outside repo)             RAZDA4A XEN
+ user's files (outside repo)             Victory Dub
  ───────────────────────────             ─────────────────────────────────────────
  game assets ──────────────────────────► victory-pipeline + victory-game
                                          (victory-formats, victory-shader)

@@ -392,7 +392,7 @@ fn strip_paren_hint(val: &str) -> String {
 pub fn build_tier_plan(root: &Path, hw: &HardwareInfo, s: &LauncherSettings) -> TierPlan {
     let mut env = BTreeMap::<String, String>::new();
 
-    // Base proven env (exact match with D:\Games\GTA\AMD\VIctory.ps1)
+    // Base proven env (as the earlier VIctory.ps1 launcher set it)
     let base: &[(&str, &str)] = &[
         ("VICTORY_FSR_PC", "1"),
         ("VICTORY_SCALAR_SPLITS", "0"),

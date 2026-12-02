@@ -60,27 +60,38 @@ Em relação ao victory-amd, organizado pelas "waves" de mudança (cada uma é u
 - Na RX 6600: cerca de 2–3 ms a menos de GPU por frame com a mesma quantidade de draws, uns 174 MB a mais de VRAM, sem erros de imagem nos testes.
 - Desligado por padrão. Só vale para o build 1.0.2.1 do jogo; em outro build não muda nada. Precisa de ReBAR ligado.
 
+**Estabilidade do envio de comandos**
+- Port do PR #132 do [jaxe](https://github.com/eikkapine/jaxe): quando a fila de envio para esperando um frame que nunca é apresentado, depois de 2 s ela solta o comando mais antigo em vez de congelar até o jogo fechar (`VICTORY_STALL_FORCE_MS`, `0` desliga). Um travamento de mais de 5 s fica registrado no log.
+
 ## Onde está o desempenho
 
 Na RX 6600 com 32 GB de RAM, sem frame generation e sem baixar a qualidade:
 
 - Áreas leves e médias: perto de 30 FPS.
-- Área pesada da cidade (8 a 9 mil draws por frame): **cerca de 15 a 22 FPS**. A GPU passa uns 45 ms por frame trabalhando, espalhados por mais de mil shaders do próprio jogo. A parte da camada que dava para cortar (barreiras, clamp de argumentos indiretos, leitura pela PCIe) já foi medida e reduzida. O resto é o trabalho do jogo nessa placa.
+- Área pesada da cidade (8 a 9 mil draws por frame): **cerca de 15 a 22 FPS**. A GPU passa uns 45 ms por frame trabalhando, espalhados por mais de mil shaders do próprio jogo. A parte da camada que dava para cortar (barreiras, leitura pela PCIe) já foi medida e reduzida. A checagem dos argumentos das chamadas indiretas (~3 ms) é obrigatória: sem ela a placa trava. O shader mais pesado (~3 ms, iluminação indireta) já é enorme no console e não tem conserto barato. O resto é o trabalho do jogo nessa placa.
 - Frame generation (FSR 3) dobra os quadros exibidos, mas não muda o tempo de cada quadro real.
 
 ## Switches úteis
 
-Vão na caixa **Switches Avançados** do launcher (clique em **Aplicar** depois), separados por `;` (exemplo: `VICTORY_HEAP_TWIN=1;VICTORY_SEND_BAR=1`).
+Vão na caixa **Switches Avançados** do launcher (clique em **Aplicar** depois), separados por `;` (exemplo: `VICTORY_HEAP_TWIN=1;VICTORY_TEXTURE_ROOM_PERCENT=72`). O que vai nessa caixa vale por cima do que o launcher escolhe.
+
+Para ligar se quiser:
 
 | Switch | O que faz |
 |---|---|
 | `VICTORY_HEAP_TWIN=1` | Cópia do heap gráfico na VRAM (veja acima). Precisa de ReBAR |
-| `VICTORY_TEXTURE_ROOM_PERCENT=78` | Até quanto do orçamento de VRAM o pool de texturas pode ocupar |
-| `VICTORY_TEXTURE_KEEP_PERCENT=65` | Quanto do pool fica quando a VRAM aperta |
+| `VICTORY_RAYMISS_SKIP=1` | Pula o passe de raios perdidos dos reflexos com RT desligado (mais rápido, mas deixa manchas escuras na água) |
+| `VICTORY_SCOPED_BARRIERS=1` | Barreiras por recurso (a opção do launcher). Faz a névoa piscar olhando para o sol |
+
+O launcher já liga estes sozinho; só mexa para mudar o valor:
+
+| Switch | O que faz |
+|---|---|
+| `VICTORY_TEXTURE_ROOM_PERCENT` | Até quanto do orçamento de VRAM o pool de texturas pode ocupar (78 em placas de 8 GB) |
+| `VICTORY_TEXTURE_KEEP_PERCENT` | Quanto do pool fica quando a VRAM aperta (65 em placas de 8 GB) |
 | `VICTORY_SEND_BAR=1` | As cópias enviadas à placa ficam na própria VRAM, escrita pelo CPU via ReBAR |
 | `VICTORY_SUBMIT_SPLIT=1` | Thread de envio paralela |
 | `VICTORY_TITLE_AFFINITY=ignore` | Deixa o Windows escalonar as threads do jogo em CPUs híbridas (P/E cores) |
-| `VICTORY_RAYMISS_SKIP=1` | Pula o passe de raios perdidos dos reflexos com RT desligado (mais rápido, mas deixa manchas escuras na água) |
 
 ## Problemas comuns
 
@@ -88,6 +99,12 @@ Vão na caixa **Switches Avançados** do launcher (clique em **Aplicar** depois)
 - **Travadas em áreas novas:** rode **Warm Shaders** de novo. Se a imagem quebrar depois de atualizar o driver, use **Resetar Cache de Shaders** e depois **Warm Shaders**.
 - **Texturas demorando ou VRAM estourando:** feche outros programas que usam a GPU (navegador, Discord com aceleração de hardware) e baixe `VICTORY_TEXTURE_ROOM_PERCENT`.
 - **O jogo fecha no meio:** deixe o arquivo de paginação gerenciado pelo sistema, num SSD.
+
+## Relatando problemas
+
+Abra uma [issue](../../issues) com o que aconteceu, onde no jogo, a sua placa de vídeo e os três arquivos da sessão (`run-*.log`, `frames-*.csv` e `settings-*.txt`, da pasta `logs\`). Pull requests são bem-vindos.
+
+Nunca anexe nem peça arquivos do jogo (executáveis, shaders extraídos, texturas, capturas de conteúdo do jogo) e não pergunte onde conseguir o jogo: veja [docs/asset-policy.md](docs/asset-policy.md).
 
 ## Compilando
 
@@ -100,12 +117,13 @@ cd launcher
 cargo build --release
 ```
 
-Saem `target\release\victory.exe` e `launcher\target\release\victory-launcher.exe`. Coloque os dois na mesma pasta, junto com `fidelityfx\` (DLLs do AMD FidelityFX SDK) e, no Windows 10, `D3D12\` (`cargo xtask agility`).
+Saem `target\release\victory.exe` e `launcher\target\release\victory-launcher.exe` (na release ele se chama `Victory-Dub-Launcher.exe`). Coloque os dois na mesma pasta, junto com `fidelityfx\` (DLLs do AMD FidelityFX SDK) e, no Windows 10, `D3D12\` (`cargo xtask agility`).
 
 ## Créditos
 
 - [Marvisak/VIctory](https://github.com/Marvisak/VIctory), a camada original.
 - [eikkapine/victory-amd](https://github.com/eikkapine/victory-amd), o fork AMD de onde este saiu.
+- [jaxe](https://github.com/eikkapine/jaxe), de onde veio a correção do travamento do envio (PR #132).
 - [RAZDA4A-XEN](https://github.com/crossducking/RAZDA4A-XEN), Foxhound, Leila, VIctory-AMD-4K, VIctory-Near e VIctory-NVIDIA, de onde vieram vários ports.
 - [Darner](https://codeberg.org/TrustNo1-Coder/Darner), de onde veio o `VICTORY_HEAP_TWIN`.
 

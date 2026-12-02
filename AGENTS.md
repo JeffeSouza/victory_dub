@@ -97,7 +97,7 @@ Known policy failures that predate this fork's work (do not "fix" them by deleti
 
 - `README.md` is in **Brazilian Portuguese**, with a one-line English summary at the top. It lists this fork's changes, the switches worth knowing and the measured performance. Update it when a switch or a default changes.
 - Only name `VICTORY_*` switches in Markdown that the code reads: the `documented_switches_are_read` test fails otherwise.
-- The RAZDA4A-XEN files that came along (EN/RU README rules, `WAVE.json`, `.bat` presets, the .NET launcher, its issue templates and wave reports) were removed: do not bring them back.
+- The RAZDA4A-XEN files that came along (EN/RU README rules, `WAVE.json`, `.bat` presets, the .NET launcher, its issue templates and wave reports), and victory-amd's old installer and scripts, were removed: do not bring them back.
 
 ## Never
 

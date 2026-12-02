@@ -1913,8 +1913,8 @@ pub(crate) fn pressure_levels() -> u32 {
 pub(crate) fn pressure_room(memory: Option<[u64; 4]>, bytes: u64) -> bool {
     match memory {
         Some([budget, used, ..]) => {
-            used.saturating_add(bytes) < budget / 100 * 93
-                || crate::pool::texture_fits(bytes, 65536)
+            used.saturating_add(bytes) < budget / 100 * 90
+                || (used < budget / 100 * 94 && crate::pool::texture_fits(bytes, 65536))
         }
         None => true,
     }
@@ -1971,14 +1971,14 @@ fn room_now(memory: Option<[u64; 4]>) -> bool {
             // Fast-path reuse of already-allocated contiguous free spans inside
             // `pool_tex`: unlike aggregate `pool_free`, `texture_fits` guarantees
             // reuse without allocating a new 64 MiB WDDM heap when fragmented.
-            if (used < budget / 100 * 95 && crate::pool::texture_fits(4 << 20, 65536))
-                || (used < budget / 100 * 93 && crate::pool::texture_fits(1 << 20, 65536))
+            if (used < budget / 100 * 92 && crate::pool::texture_fits(4 << 20, 65536))
+                || (used < budget / 100 * 90 && crate::pool::texture_fits(1 << 20, 65536))
             {
                 return true;
             }
-            // Hard DXGI VRAM ceiling (92%) when allocating new 64 MiB WDDM heaps
+            // Hard DXGI VRAM ceiling (89%) when allocating new 64 MiB WDDM heaps
             // so fast city streaming never spills into PCIe shared memory.
-            used < budget / 100 * 92
+            used < budget / 100 * 89
                 && used.saturating_sub(pool_free)
                     + crate::shadow::card_room_kept()
                     + targets_room_kept()
@@ -2028,13 +2028,13 @@ pub(crate) fn room_lately() -> bool {
     // The tenth of a second of the last asking, counted from 1, and its
     // answer in the lowest bit.
     static LAST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let tenth = crate::host::now_ms() / 100 + 1;
+    let tick = crate::host::now_ms() / 25 + 1;
     let last = LAST.load(Relaxed);
-    if last >> 1 == tenth {
+    if last >> 1 == tick {
         return last & 1 != 0;
     }
     let room = room(crate::host::host().and_then(|h| h.video_memory()));
-    LAST.store((tenth << 1) | u64::from(room), Relaxed);
+    LAST.store((tick << 1) | u64::from(room), Relaxed);
     room
 }
 

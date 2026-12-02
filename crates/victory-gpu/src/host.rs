@@ -389,6 +389,7 @@ pub(crate) fn vram_keep(budget: u64, used: u64) -> (u64, u64) {
     const KEPT_MS: u64 = 600_000;
     const IDLE_MS: u64 = 5_000;
     const SHORT_MS: u64 = 3_000;
+    const CRITICAL_MS: u64 = 1_200;
     if budget == 0 {
         return (IDLE_MS, u64::MAX);
     }
@@ -402,8 +403,10 @@ pub(crate) fn vram_keep(budget: u64, used: u64) -> (u64, u64) {
         (KEPT_MS, u64::MAX)
     } else if used < share(k + 8) {
         (IDLE_MS, used - share(k.saturating_sub(5)))
-    } else {
+    } else if used < share(92) {
         (SHORT_MS, used - share(k.saturating_sub(9)))
+    } else {
+        (CRITICAL_MS, used - share(k.saturating_sub(12)))
     }
 }
 

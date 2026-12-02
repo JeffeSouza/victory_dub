@@ -838,15 +838,15 @@ pub fn build_tier_plan(root: &Path, hw: &HardwareInfo, s: &LauncherSettings) -> 
             env.insert("VICTORY_NEAR_AHEAD".into(), "1".into());
         }
         "Balanced" => {
-            // Keep shadow & behind-camera culling wins without hard-clipping
-            // the aerial city (CAP=300), ocean (WATER=500), or breaking prop
-            // LOD hierarchies (floating fences/leaves from FAR=0.05/DIST=0.8).
-            env.insert("VICTORY_NEAR_LAMPS".into(), "4".into());
-            env.insert("VICTORY_NEAR_SUN".into(), "100".into());
+            // Wave 16 city draw-call trim: tighten lamp shadow casters (4->2),
+            // sun shadow reach (100->75m), and far LOD (0.5->0.35) without
+            // clipping aerial city, ocean, or breaking prop LOD hierarchies.
+            env.insert("VICTORY_NEAR_LAMPS".into(), "2".into());
+            env.insert("VICTORY_NEAR_SUN".into(), "75".into());
             env.insert("VICTORY_NEAR_BEHIND".into(), "1".into());
             env.insert("VICTORY_NEAR_FAST".into(), "1".into());
             env.insert("VICTORY_NEAR_AHEAD".into(), "1".into());
-            env.insert("VICTORY_NEAR_FAR".into(), "0.5".into());
+            env.insert("VICTORY_NEAR_FAR".into(), "0.35".into());
             env.remove("VICTORY_LOD_SCALE");
         }
         "Aggressive" => {

@@ -284,6 +284,8 @@ pub fn launch_game_only(
         settings_lines.join("\r\n") + "\r\n",
     );
 
+    apply_game_settings_xml(root, &tier, s);
+
     let mut cmd = Command::new(&exe);
     cmd.current_dir(root)
         .args([
@@ -384,4 +386,130 @@ pub fn open_in_explorer(path: &Path) {
         .arg(path)
         .creation_flags(CREATE_NO_WINDOW)
         .spawn();
+}
+
+fn find_xml_tag(xml: &str, from: usize, to: usize, tag: &str) -> Option<(usize, usize)> {
+    let open_a = format!("<{tag}>");
+    let open_b = format!("<{tag} ");
+    let hay = &xml[from..to];
+    let start = [hay.find(&open_a), hay.find(&open_b)]
+        .into_iter()
+        .flatten()
+        .min()?
+        + from;
+    let close = format!("</{tag}>");
+    let end = xml[start..to].find(&close)? + start;
+    Some((start, end))
+}
+
+fn set_xml_value(xml: &mut String, path: &str, value: &str) -> bool {
+    let parts: Vec<&str> = path.split('/').collect();
+    if parts.is_empty() {
+        return false;
+    }
+    let (mut from, mut to) = (0, xml.len());
+    for part in &parts[..parts.len() - 1] {
+        match find_xml_tag(xml, from, to, part) {
+            Some((s, e)) => {
+                from = s;
+                to = e;
+            }
+            None => return false,
+        }
+    }
+    let leaf = parts[parts.len() - 1];
+    let pattern = format!("<{leaf} value=\"");
+    let Some(at) = xml[from..to].find(&pattern) else {
+        return false;
+    };
+    let start = from + at + pattern.len();
+    let Some(len) = xml[start..to].find('"') else {
+        return false;
+    };
+    xml.replace_range(start..start + len, value);
+    true
+}
+
+/// Patches existing `data/<title>/storage/settings/settings.xml` files before
+/// launch with clean image + GPU-friendly defaults (Wave 10, inspired by Leila).
+/// Keeps a one-time `.xml.original` backup alongside each patched file.
+fn apply_game_settings_xml(root: &Path, tier: &TierPlan, s: &LauncherSettings) {
+    let data_dir = root.join("data");
+    let Ok(entries) = fs::read_dir(&data_dir) else {
+        return;
+    };
+    let (ui_w, ui_h) = match s.resolution.as_str() {
+        "1440p" => ("2560", "1440"),
+        _ => ("1920", "1080"),
+    };
+    let rcas_active = tier.env.contains_key("VICTORY_FSR_SHARP");
+    let rt_on = s.ray_tracing == "software";
+    let updates: &[(&str, &str)] = &[
+        ("video/uiResolution/width", ui_w),
+        ("video/uiResolution/height", ui_h),
+        ("graphics/hdr", "false"),
+        ("graphics/anisotropicFiltering", "4"),
+        ("advancedGraphics/rtDynamicShadows", if rt_on { "true" } else { "false" }),
+        ("advancedGraphics/motionBlur", "false"),
+        ("advancedGraphics/motionBlurScale", "0.000000"),
+        ("advancedGraphics/treeTessellationEnabled", "false"),
+        ("advancedGraphics/volumetricsRaymarchResolutionUnclamped", "false"),
+        ("advancedGraphics/shadowLongShadows", "false"),
+        ("advancedGraphics/shadowParticleShadows", "false"),
+        ("advancedGraphics/shadowAlphaTintedShadows", "false"),
+        ("advancedGraphics/ssroSampleCount", "1"),
+        ("advancedGraphics/waterReflectionResX", "256"),
+        ("advancedGraphics/waterReflectionResY", "128"),
+        ("advancedGraphics/manualMipBias", "-0.500000"),
+        // Avoid double-sharpening jagged edges when FSR 3 RCAS is already active.
+        ("advancedGraphics/sharpenEnabled", if rcas_active { "false" } else { "true" }),
+        ("advancedGraphics/sharpenIntensity", if rcas_active { "0.000000" } else { "0.350000" }),
+    ];
+
+    for entry in entries.flatten() {
+        let file = entry
+            .path()
+            .join("storage")
+            .join("settings")
+            .join("settings.xml");
+        if !file.is_file() {
+            continue;
+        }
+        let Ok(mut xml) = fs::read_to_string(&file) else {
+            continue;
+        };
+        let backup = file.with_extension("xml.original");
+        if !backup.exists() {
+            let _ = fs::write(&backup, &xml);
+        }
+        let mut changed = 0usize;
+        for (path, val) in updates {
+            if set_xml_value(&mut xml, path, val) {
+                changed += 1;
+            }
+        }
+        if changed > 0 {
+            let _ = fs::write(&file, xml);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn patches_nested_settings_xml() {
+        let mut xml = String::from(
+            "<root><video><uiResolution><width value=\"3840\" /><height value=\"2160\" /></uiResolution></video><advancedGraphics><rtDynamicShadows value=\"true\" /><ssroSampleCount value=\"2\" /></advancedGraphics></root>",
+        );
+        assert!(set_xml_value(&mut xml, "video/uiResolution/width", "1920"));
+        assert!(set_xml_value(&mut xml, "video/uiResolution/height", "1080"));
+        assert!(set_xml_value(&mut xml, "advancedGraphics/rtDynamicShadows", "false"));
+        assert!(set_xml_value(&mut xml, "advancedGraphics/ssroSampleCount", "1"));
+        assert!(!set_xml_value(&mut xml, "advancedGraphics/nonexistent", "0"));
+        assert!(xml.contains("<width value=\"1920\" />"));
+        assert!(xml.contains("<rtDynamicShadows value=\"false\" />"));
+        assert!(xml.contains("<ssroSampleCount value=\"1\" />"));
+    }
 }

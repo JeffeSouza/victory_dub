@@ -1905,6 +1905,22 @@ pub(crate) fn pressure_levels() -> u32 {
     })
 }
 
+/// Whether the card has room for a mip-reduced first upload (`VICTORY_PRESSURE_LEVELS`)
+/// without pushing DXGI VRAM past budget: allowed while raw VRAM is under 98% of
+/// budget, OR while `pool_tex` already holds >= 16 MiB (and >= `bytes`) of free
+/// slices so the upload reuses existing pool memory with zero new WDDM heaps.
+#[cfg(windows)]
+pub(crate) fn pressure_room(memory: Option<[u64; 4]>, bytes: u64) -> bool {
+    match memory {
+        Some([budget, used, ..]) => {
+            let pool_free = crate::pool::texture_room();
+            used.saturating_add(bytes) < budget / 100 * 98
+                || pool_free >= (16 << 20).max(bytes)
+        }
+        None => true,
+    }
+}
+
 /// Whether the card had room for new textures when last asked.
 #[cfg(windows)]
 static LAST_ROOM: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);

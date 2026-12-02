@@ -3071,7 +3071,8 @@ impl State {
         // makes room again: so the slots are still looked at (the pass
         // returned here, and a slot whose texture had been streamed out
         // kept its host copy for as long as the card was full).
-        let mut room = crate::resource::room(memory);
+        let mut vram_memory = memory;
+        let mut room = crate::resource::room(vram_memory);
         // Bytes uploaded by this pass since the card was last asked
         // whether it has room: asked again every 32 MiB (a pass may upload
         // 192 MB and more, and one asking a pass let the queue run some
@@ -3380,6 +3381,7 @@ impl State {
                             }
                             let address = u64::from(desc[10]) | u64::from(desc[11]) << 32;
                             let ok = s.1 + bytes <= 48 << 20
+                                && crate::resource::pressure_room(vram_memory, bytes)
                                 && crate::resource::texture_at(address, &resource)
                                     .is_some_and(|t| crate::resource::made_copy(t).is_none());
                             if ok {
@@ -3602,7 +3604,8 @@ impl State {
             since_asked += bytes;
             if room && since_asked >= 32 << 20 {
                 since_asked = 0;
-                room = crate::resource::room(crate::host::host().and_then(|h| h.video_memory()));
+                vram_memory = crate::host::host().and_then(|h| h.video_memory());
+                room = crate::resource::room(vram_memory);
             }
             HEAP_TEXTURE_BYTES.fetch_add(bytes, Ordering::Relaxed);
             HEAP_TEXTURES.fetch_add(1, Ordering::Relaxed);
@@ -5348,6 +5351,18 @@ impl State {
                 p.compute, p.mesh, self.topology
             ));
             return false;
+        }
+        // With RT off (`!builder_runs()`), every reflection ray misses anyway;
+        // `CS_RayMiss` runs only indirectly, so skipping it here saves the
+        // argument-clamp compute pass, `CS_RayMiss`, and `cap_reflect` on the GPU
+        // (`VICTORY_RAYMISS_KEEP=1` runs it).
+        if kind == DISPATCH
+            && !crate::pipeline::builder_runs()
+            && p.stages.first().and_then(|s| s.shader.ambient) == Some(crate::ambient::Role::Reflect)
+            && !std::env::var_os("VICTORY_RAYMISS_KEEP").is_some_and(|v| v == "1")
+        {
+            once!("reflections' miss program left out with RT off (VICTORY_RAYMISS_KEEP=1 runs it)");
+            return true;
         }
         let len = u64::from(stride) * u64::from(max.max(1));
         let Some(args) = crate::shadow::find_any(arguments, len) else {

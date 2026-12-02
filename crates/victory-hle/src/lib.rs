@@ -38,6 +38,8 @@ pub use victory_gpu::pipeline::known as known_pipelines;
 pub use victory_gpu::port_descriptors;
 #[cfg(windows)]
 pub use victory_gpu::world_entered;
+#[cfg(windows)]
+pub use victory_gpu::heap_twin_layout;
 
 use victory_loader::{ImportResolver, Provenance, Resolution};
 use victory_pe::ImportSymbol;

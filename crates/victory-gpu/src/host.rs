@@ -1971,6 +1971,9 @@ pub(crate) struct HostList {
     /// clobbered (heaps, root signature, PSO, render targets, viewport,
     /// scissor, topology).
     plane_clobbered: AtomicBool,
+    /// The title's submission count when it last submitted the list, for the
+    /// graphics heap's twin (`crate::heap_twin::title_submits`; 0 without).
+    pub(crate) twin_seq: std::sync::atomic::AtomicU64,
     /// Counts the list in [`ALIVE`] while it lives.
     _alive: Counted,
     /// The texts of the markers `note_op` set, in order (for device-removed
@@ -3867,6 +3870,9 @@ struct Handoff {
     flown: bool,
     heaps: Option<crate::descriptor::SyncedHeaps>,
     span_meta: Option<spans::SpanMeta>,
+    /// The title's submission count its lists need in the graphics heap's
+    /// twin (`crate::heap_twin::needed`; 0 without the twin).
+    twin_needed: u64,
 }
 
 // SAFETY: D3D12 objects are free-threaded; a handoff is touched by the
@@ -5683,6 +5689,7 @@ impl Host {
             resets: std::sync::atomic::AtomicU32::new(0),
             oom_retired: AtomicBool::new(false),
             plane_clobbered: AtomicBool::new(false),
+            twin_seq: std::sync::atomic::AtomicU64::new(0),
             _alive: Counted::new(),
             #[cfg(feature = "diagnostics")]
             notes,
@@ -7310,6 +7317,9 @@ impl Host {
         // The slots that waited for a texture's host copy, before the
         // lists that may read them run.
         crate::descriptor::make_waiting();
+        // What the CPU wrote in the twinned graphics heap, up before the
+        // lists run (`crate::heap_twin`, `VICTORY_HEAP_TWIN`; nothing without).
+        crate::heap_twin::sync(h.twin_needed);
         #[cfg(feature = "diagnostics")]
         split.part(15);
         stage.next("sending: the lists");
@@ -7958,6 +7968,7 @@ impl Host {
                 flown,
                 heaps: heaps_synced,
                 span_meta,
+                twin_needed: crate::heap_twin::needed(runs),
             };
             let sent = Sent {
                 number: this_submission,
@@ -7990,6 +8001,9 @@ impl Host {
             let _p2_mw = crate::phase2_prof::span(crate::phase2_prof::t::SUB_MAKE_WAITING);
             crate::descriptor::make_waiting();
         }
+        // What the CPU wrote in the twinned graphics heap, up before the
+        // lists run (`crate::heap_twin`, `VICTORY_HEAP_TWIN`; nothing without).
+        crate::heap_twin::sync(crate::heap_twin::needed(runs));
         #[cfg(feature = "diagnostics")]
         split.part(15);
         let prepared = std::time::Instant::now();
@@ -9948,6 +9962,10 @@ impl HostList {
                         crate::port_journal::prep_wrote();
                     }
                     copy_mapped(dst as *mut u8, src as *const u8, len, true);
+                    // Into the graphics heap's twin too, if it holds the bytes.
+                    if crate::heap_twin::contains(dst as u64, len as u64) {
+                        crate::heap_twin::wrote_through(dst, len);
+                    }
                     // With the submission's one asking: the journal learns it.
                     crate::watch::wrote(dst, len);
                     // What the card holds there may be another value although
@@ -10016,9 +10034,11 @@ impl HostList {
                     let _step = crate::timeline::span("a step of ours");
                     work();
                     // It wrote title memory, where is not known here: the
-                    // submission's one asking ends, later refreshes ask anew.
+                    // submission's one asking ends, later refreshes ask anew,
+                    // and the next sync of the heap's twin is not left out.
                     if matches!(step, Step::Run(_)) {
                         crate::watch::ask_once_end();
+                        crate::heap_twin::ours(0, usize::MAX);
                     }
                     #[cfg(feature = "diagnostics")]
                     {

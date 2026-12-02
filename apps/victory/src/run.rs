@@ -367,6 +367,16 @@ pub fn run(
             println!("prompts        gamepad pictures: the keys need build 1.0.2.1");
         }
     }
+    // The graphics heap of build 1.0.2.1, for `VICTORY_HEAP_TWIN=1`
+    // (experimental, off by default; after Darner): 185 MB in five parts, the
+    // last three (transient pool, per-frame arenas, constant heaps) get a twin
+    // in the card's memory. Off, or another build: nothing changes.
+    #[cfg(windows)]
+    if execute
+        && hash.eq_ignore_ascii_case("b99f876b74d4a77f03af5f878223b27bd647b5c35a79d5decd9f716504239e93")
+    {
+        victory_hle::heap_twin_layout(0xb90_0000, 0xb0_0000, 0x4_2000);
+    }
     // Renderer port #2 (VICTORY_PORT_DESCRIPTORS=1): the title's stores of
     // descriptor records tell the layer their slots.
     #[cfg(windows)]

@@ -1510,6 +1510,21 @@ pub(crate) fn writes(start: usize, end: usize, guarded: bool) -> Option<(u64, Ve
     Some(answer)
 }
 
+/// [`writes`], keeping only the pages last written after the asking
+/// `after` (`crate::heap_twin`).
+pub(crate) fn writes_after(start: usize, end: usize, guarded: bool, after: u64) -> Option<(u64, Vec<(usize, u64)>)> {
+    writes(start, end, guarded).map(|(now, mut pages)| {
+        pages.retain(|&(_, w)| w > after);
+        (now, pages)
+    })
+}
+
+/// Whether the kernel watches the writes of `[start, end)` (or, `guarded`,
+/// they can be tracked by guards): an asking as [`writes`], its answer noted.
+pub(crate) fn can_track(start: usize, end: usize, guarded: bool) -> bool {
+    writes(start, end, guarded).is_some()
+}
+
 /// Same asking and journal noting as [`writes`], returning `(now, written_after)`
 /// where `written_after` is true if any page in `[start, end)` has a write note
 /// strictly newer than `since` (or `since == 0`), avoiding per-check `Vec`

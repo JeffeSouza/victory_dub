@@ -116,6 +116,15 @@ pub(super) trait Work: Send {
     /// Told just before [`Work::go`] of a submission: the highest mark of
     /// what it is made of and of the waits its queue went past.
     fn marked(&mut self, _mark: u64) {}
+    /// How long the line may stand still at waits not met, with no present
+    /// behind them, before the oldest goes anyway (forced). 0: never.
+    fn stall_force_ms() -> u64 {
+        0
+    }
+    /// What it is, for a report of the line standing still.
+    fn describe(&self) -> String {
+        String::new()
+    }
 }
 
 struct Entry<W> {
@@ -171,6 +180,16 @@ pub(super) struct Lane<W: Work> {
     moved: Condvar,
     dirty: AtomicBool,
     sleeping: AtomicBool,
+    /// [`super::stall_clock`] when an entry was last done.
+    progress: AtomicU64,
+    /// The number (plus one) of the oldest entry when the line was first
+    /// seen standing at it, and when; 0: not standing.
+    stall_first: AtomicU64,
+    stall_since: AtomicU64,
+    /// When our thread began asking whether waits are met, 0: it is not.
+    looking: AtomicU64,
+    /// Threads of the title waiting at a present, for room, for a drain.
+    blocked: [AtomicU64; 3],
 }
 
 impl<W: Work> Lane<W> {
@@ -191,7 +210,98 @@ impl<W: Work> Lane<W> {
             moved: Condvar::new(),
             dirty: AtomicBool::new(false),
             sleeping: AtomicBool::new(false),
+            progress: AtomicU64::new(0),
+            stall_first: AtomicU64::new(0),
+            stall_since: AtomicU64::new(0),
+            looking: AtomicU64::new(0),
+            blocked: [const { AtomicU64::new(0) }; 3],
         }
+    }
+
+    /// Whether the line has stood at entry `first` longer than
+    /// [`Work::stall_force_ms`] with nothing done meanwhile.
+    fn stalled(&self, first: u64) -> bool {
+        let most = W::stall_force_ms();
+        if most == 0 {
+            return false;
+        }
+        let now = super::stall_clock();
+        if self.stall_first.swap(first + 1, Relaxed) != first + 1 {
+            self.stall_since.store(now, Relaxed);
+            return false;
+        }
+        let from = self.stall_since.load(Relaxed).max(self.progress.load(Relaxed));
+        now.saturating_sub(from) >= most
+    }
+
+    /// Milliseconds since an entry was last done, if the line holds anything.
+    fn idle_ms(&self) -> Option<u64> {
+        let state = self.state.try_lock().ok()?;
+        if state.items.is_empty() {
+            return None;
+        }
+        drop(state);
+        Some(super::stall_clock().saturating_sub(self.progress.load(Relaxed)))
+    }
+
+    /// What the line holds and who waits for it, for a report of it standing
+    /// still. Never blocks.
+    fn report(&self) -> String {
+        use std::fmt::Write as _;
+        let now = super::stall_clock();
+        let mut out = String::new();
+        let _ = write!(out, "nothing done for {} ms", now.saturating_sub(self.progress.load(Relaxed)));
+        let looking = self.looking.load(Relaxed);
+        if looking != 0 {
+            let _ = write!(out, "; our thread has been asking whether waits are met for {} ms", now.saturating_sub(looking));
+        }
+        let [at_present, room, drain] = [0, 1, 2].map(|i| self.blocked[i].load(Relaxed));
+        let _ = write!(out, "; title threads waiting: {at_present} at a present, {room} for room, {drain} for a drain");
+        match self.state.try_lock() {
+            Ok(state) => {
+                let _ = write!(
+                    out,
+                    "; line: {} entries, {} presents, {} submissions, running {:?}, asked {} served {}",
+                    state.items.len(),
+                    state.presents,
+                    state.runs,
+                    state.running,
+                    state.asked,
+                    state.served
+                );
+                let mut queues: Vec<usize> = Vec::new();
+                for e in state.items.iter() {
+                    if queues.contains(&e.queue) {
+                        continue;
+                    }
+                    queues.push(e.queue);
+                    let behind = state.items.iter().filter(|o| o.queue == e.queue).count() - 1;
+                    let _ = write!(out, "\n  queue {:#x}: #{} {} ({} behind it)", e.queue, e.number, e.what.describe(), behind);
+                    if queues.len() >= 8 {
+                        break;
+                    }
+                }
+            }
+            Err(_) => out.push_str("; line: its lock is held"),
+        }
+        out
+    }
+
+    /// The heads of each queue in the line (for the warning of a forced one).
+    fn heads_of(state: &State<W>) -> String {
+        let mut queues: Vec<usize> = Vec::new();
+        let mut out = String::new();
+        for e in state.items.iter() {
+            if queues.contains(&e.queue) {
+                continue;
+            }
+            queues.push(e.queue);
+            out.push_str(&format!("[queue {:#x}: #{} {}] ", e.queue, e.number, e.what.describe()));
+            if queues.len() >= 8 {
+                break;
+            }
+        }
+        out
     }
 
     fn lock(&self) -> MutexGuard<'_, State<W>> {
@@ -272,9 +382,11 @@ impl<W: Work> Lane<W> {
         let ticket = state.asked;
         self.work.notify_one();
         state.waiters += 1;
+        self.blocked[2].fetch_add(1, Relaxed);
         while state.served < ticket {
             state = self.moved.wait(state).unwrap_or_else(|e| e.into_inner());
         }
+        self.blocked[2].fetch_sub(1, Relaxed);
         state.waiters -= 1;
     }
 
@@ -285,9 +397,11 @@ impl<W: Work> Lane<W> {
             return;
         }
         state.waiters += 1;
+        self.blocked[0].fetch_add(1, Relaxed);
         while state.presents > most {
             state = self.moved.wait(state).unwrap_or_else(|e| e.into_inner());
         }
+        self.blocked[0].fetch_sub(1, Relaxed);
         state.waiters -= 1;
     }
 
@@ -299,9 +413,11 @@ impl<W: Work> Lane<W> {
             return;
         }
         state.waiters += 1;
+        self.blocked[1].fetch_add(1, Relaxed);
         while state.runs > most && state.served < state.asked {
             state = self.moved.wait(state).unwrap_or_else(|e| e.into_inner());
         }
+        self.blocked[1].fetch_sub(1, Relaxed);
         state.waiters -= 1;
     }
 
@@ -378,6 +494,15 @@ impl<W: Work> Lane<W> {
     /// Does one entry: the oldest that is the first of its queue and free to
     /// run. Whether there was one. Only one thread calls this.
     fn step(&self, limit: u64, heads: &mut Vec<(u64, usize, Option<W::Ask>, bool, Option<bool>)>) -> bool {
+        let did = self.step_once(limit, heads);
+        if did {
+            self.progress.store(super::stall_clock(), Relaxed);
+            self.stall_first.store(0, Relaxed);
+        }
+        did
+    }
+
+    fn step_once(&self, limit: u64, heads: &mut Vec<(u64, usize, Option<W::Ask>, bool, Option<bool>)>) -> bool {
         heads.clear();
         let mut folded = false;
         let mut has_present = false;
@@ -424,6 +549,7 @@ impl<W: Work> Lane<W> {
             let Some(&(first, ..)) = heads.first() else {
                 return false;
             };
+            self.looking.store(super::stall_clock().max(1), Relaxed);
             let ready = heads.iter().find(|(number, _, ask, shows, mf)| match mf {
                 Some(true) => !shows || *number == first || !forces,
                 Some(false) => false,
@@ -432,16 +558,35 @@ impl<W: Work> Lane<W> {
                     None => !shows || *number == first || !forces,
                 },
             });
+            self.looking.store(0, Relaxed);
+            let mut stalled = false;
             let (number, forced) = match ready {
                 Some(head) => (head.0, false),
                 None => {
-                    if folded || !forces || !has_present {
+                    if folded {
                         return false;
+                    }
+                    if !(forces && has_present) {
+                        if !self.stalled(first) {
+                            return false;
+                        }
+                        stalled = true;
                     }
                     (first, true)
                 }
             };
             let mut state = self.lock();
+            if stalled {
+                static TOLD: AtomicU64 = AtomicU64::new(0);
+                STALLS.fetch_add(1, Relaxed);
+                if TOLD.fetch_add(1, Relaxed) < 20 {
+                    tracing::warn!(
+                        ms = W::stall_force_ms(),
+                        heads = %Self::heads_of(&state),
+                        "the submission line stood still at a wait nothing met, with no present behind it: the oldest goes anyway (VICTORY_STALL_FORCE_MS)"
+                    );
+                }
+            }
             let Some(at) = state.items.iter().position(|e| e.number == number) else {
                 return false;
             };
@@ -669,8 +814,32 @@ impl Work for Job {
     fn met(ask: &Ask) -> bool {
         match ask {
             &Ask::Wait(fence, value) => crate::fence::completed(fence as This) >= value,
-            Ask::Value(wait) => super::value_met(wait),
+            Ask::Value(wait) => super::value_met_lane(wait),
             Ask::Lists(recordings) => recordings.iter().all(|r| r.done()),
+        }
+    }
+
+    fn stall_force_ms() -> u64 {
+        super::stall_force_ms()
+    }
+
+    fn describe(&self) -> String {
+        match self {
+            &Job::Wait(fence, value) => {
+                format!("waits for fence {fence:#x} to reach {value} (it is at {})", crate::fence::completed(fence as This))
+            }
+            Job::Value(wait) => format!("waits for memory {wait:?} (it holds {:x?})", wait.current()),
+            Job::Lists(_, recordings) => format!(
+                "a submission being translated ({} lists, {} done)",
+                recordings.len(),
+                recordings.iter().filter(|r| r.done()).count()
+            ),
+            Job::Run(_, _, order) => format!("a submission ({} lists)", order.len()),
+            Job::Joined(_, _, order, parts, signals) => {
+                format!("{} parts joined ({} lists, {} signals)", 1 + parts.len(), order.len(), signals.len())
+            }
+            &Job::Signal(fence, value) => format!("signals fence {fence:#x} to {value}"),
+            Job::Present(..) => "a present".to_string(),
         }
     }
 
@@ -870,6 +1039,10 @@ const FORCED: usize = 9;
 /// Parts prepared together with the one before them.
 const JOINED: usize = 10;
 
+/// Times the line stood still and its oldest entry went anyway
+/// ([`Work::stall_force_ms`]), since the start.
+static STALLS: AtomicU64 = AtomicU64::new(0);
+
 /// How many submissions may be in the line when a submit call returns
 /// (`VICTORY_SUBMIT_DEPTH`; 64: about two frames of the title's).
 fn runs_most() -> usize {
@@ -940,6 +1113,9 @@ fn started() -> bool {
         };
         match std::thread::Builder::new().name("victory-submit".into()).spawn(worker) {
             Ok(_) => {
+                if let Err(e) = std::thread::Builder::new().name("victory-submit-watch".into()).spawn(watch) {
+                    tracing::warn!(error = %e, "no thread to report the submission line standing still");
+                }
                 tracing::info!(
                     frames = frames_most(),
                     runs = runs_most(),
@@ -953,6 +1129,33 @@ fn started() -> bool {
             }
         }
     })
+}
+
+/// Reports the line when nothing in it was done for 5 seconds (then every
+/// 10 seconds it still stands, at most 12 times): what each queue stands
+/// at, who waits for it, what the relay holds. The title's own watchdog
+/// ends it after about 40 seconds of that.
+fn watch() {
+    let mut told = 0;
+    let mut last = 0;
+    loop {
+        std::thread::sleep(Duration::from_secs(1));
+        let Some(idle) = LANE.idle_ms() else {
+            continue;
+        };
+        let now = super::stall_clock();
+        if idle < 5000 || now.saturating_sub(last) < 10_000 || told >= 12 {
+            continue;
+        }
+        told += 1;
+        last = now;
+        tracing::warn!(
+            stalls = STALLS.load(Relaxed),
+            "the submission line stands still: {}\n  {}",
+            LANE.report(),
+            crate::host::relay_state()
+        );
+    }
 }
 
 /// Submissions in the line that the host has not begun

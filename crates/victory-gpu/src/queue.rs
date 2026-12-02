@@ -123,6 +123,31 @@ fn forces() -> bool {
     *ON.get_or_init(|| std::env::var_os("VICTORY_WAIT_FORCE").is_none_or(|v| v != "0"))
 }
 
+/// Milliseconds since the first call: the clock that reports of a
+/// submission line standing still are told in.
+#[cfg(windows)]
+pub(crate) fn stall_clock() -> u64 {
+    static EPOCH: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    EPOCH.get_or_init(std::time::Instant::now).elapsed().as_millis() as u64
+}
+
+/// How long the submission line may stand still at waits nothing meets,
+/// with no present behind them, before the oldest is run anyway
+/// (`VICTORY_STALL_FORCE_MS`; 2000 ms by default, 0: never). Without it a
+/// title thread that blocks before its present waits for the waits, and
+/// the waits for that thread, until the title's own watchdog ends it.
+/// Off with `VICTORY_WAIT_FORCE=0`.
+#[cfg(windows)]
+fn stall_force_ms() -> u64 {
+    static MS: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    *MS.get_or_init(|| {
+        if !forces() {
+            return 0;
+        }
+        std::env::var("VICTORY_STALL_FORCE_MS").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(2000)
+    })
+}
+
 /// A submission to a queue whose lists are cut at their waits ([`cuts`]).
 /// The lists before the first one that waits run at once if the queue
 /// holds nothing; the rest goes behind what the queue holds, part by part
@@ -483,6 +508,14 @@ pub(crate) fn behind_line(frames: f64) {
 #[cfg(windows)]
 fn value_met(wait: &crate::list::ValueWait) -> bool {
     wait.met() || (crate::host::late() && crate::host::late_met(wait))
+}
+
+/// [`value_met`] for the thread of [`behind`]: it waits for landings at most
+/// a quarter of a second, then says not met and looks at its line again.
+#[cfg(windows)]
+fn value_met_lane(wait: &crate::list::ValueWait) -> bool {
+    wait.met()
+        || (crate::host::late() && crate::host::late_met_within(wait, std::time::Duration::from_millis(250)))
 }
 
 fn queue<'a>(this: This) -> &'a Queue {

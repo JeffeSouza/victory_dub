@@ -6441,6 +6441,83 @@ pub(crate) fn find(address: u64, len: u64) -> Option<Arc<Shadow>> {
     lookup(address, len, false)
 }
 
+/// [`find`] of an ask without a length for a root shader-resource view
+/// (`draw.rs`, the root view table). With [`root_span`], an address outside
+/// buffer objects with little left in its 4 MiB cell takes the window of
+/// that cell and the next, as an ask with a length that crosses the line
+/// always did; where the next cell is not all there ([`span_there`]), the
+/// cell's own window as before. After Vilocity 47acb4c (GPL-3.0).
+pub(crate) fn find_root(address: u64) -> Option<Arc<Shadow>> {
+    if let Some(to) = span_end(address, root_span())
+        && in_buffer(address, 1).is_none()
+        && span_there(to)
+        // (From the cell's line: one such window to a cell on any grid.)
+        && let Some(shadow) = loose(address & !(WINDOW - 1), to, false, false)
+    {
+        return Some(shadow);
+    }
+    find(address, 1)
+}
+
+/// `VICTORY_ROOT_WINDOW_SPAN=1`: a root shader-resource view outside buffer
+/// objects with under `VICTORY_ROOT_WINDOW_SPAN_KB` (2048) left in its 4 MiB
+/// cell gets a window of that cell and the next, so what it reads past the
+/// line is not zeros (bent panels of crashed cars). The bytes under which an
+/// address spans, or `None` with the switch off.
+fn root_span() -> Option<u64> {
+    static UNDER: std::sync::OnceLock<Option<u64>> = std::sync::OnceLock::new();
+    *UNDER.get_or_init(|| {
+        if !std::env::var_os("VICTORY_ROOT_WINDOW_SPAN").is_some_and(|v| v == "1") {
+            return None;
+        }
+        let kb = std::env::var("VICTORY_ROOT_WINDOW_SPAN_KB")
+            .ok()
+            .and_then(|v| v.trim().parse::<u64>().ok())
+            .unwrap_or(2048);
+        // (4096 or more: every address of a cell.)
+        let under = kb.saturating_mul(1 << 10).min(WINDOW + 1);
+        tracing::info!(
+            under_kb = under >> 10,
+            "VICTORY_ROOT_WINDOW_SPAN: root views near the end of their 4 MiB cell take a window of two cells"
+        );
+        Some(under)
+    })
+}
+
+/// Where the window of an ask without a length at `address` ends when it
+/// takes the next 4 MiB cell too: the end of that cell, if the address has
+/// under `under` bytes left in its own; `None` otherwise.
+fn span_end(address: u64, under: Option<u64>) -> Option<u64> {
+    let line = (address & !(WINDOW - 1)).checked_add(WINDOW)?;
+    if line - address >= under? {
+        return None;
+    }
+    line.checked_add(WINDOW)
+}
+
+/// Whether the window of two cells that ends at `to` may be taken: it is
+/// made already, or the second cell is all committed memory. A cell found
+/// not there is asked about again 120 frames later.
+fn span_there(to: u64) -> bool {
+    const AGAIN: u64 = 120;
+    static REFUSED: Mutex<BTreeMap<u64, u64>> = Mutex::new(BTreeMap::new());
+    let next = to - WINDOW;
+    if LOOSE.read().unwrap_or_else(|e| e.into_inner()).contains_key(&(next - WINDOW, 2 * WINDOW)) {
+        return true;
+    }
+    let frame = crate::frame::current();
+    let mut refused = REFUSED.lock().unwrap_or_else(|e| e.into_inner());
+    if refused.get(&next).is_some_and(|&at| frame.saturating_sub(at) < AGAIN) {
+        return false;
+    }
+    if crate::texture::committed(next as *const u8, WINDOW as usize) {
+        refused.remove(&next);
+        return true;
+    }
+    refused.insert(next, frame);
+    false
+}
+
 /// As [`find`], for an ask that is done with the copy when its list has
 /// run (a draw's vertex and index buffers, indirect arguments): outside
 /// buffer objects it takes a window that is there already and holds the
@@ -7157,8 +7234,29 @@ pub(crate) fn exact_line(frames: f64) {
 mod window_tests {
     use super::{
         WINDOW, bar_line, cover, default_card_limits_mb, grid, holder, longest_tail, resolve_card_limits,
-        tail_of, window_of, window_victims,
+        span_end, tail_of, window_of, window_victims,
     };
+
+    /// With `VICTORY_ROOT_WINDOW_SPAN`, a root view with little left in its
+    /// 4 MiB cell takes the window of that cell and the next; without it, or
+    /// with enough left, the cell's own window.
+    #[test]
+    fn a_root_view_near_its_cells_end_spans_the_next_cell() {
+        let (cell, ask) = (0x7_1280_0000u64, 0x7_12b5_b980u64);
+        let under = Some(2048u64 << 10);
+        assert_eq!(cell + WINDOW - ask, 0xa_4680);
+        assert_eq!(span_end(ask, None), None);
+        assert_eq!(window_of(ask, ask + 1, WINDOW), (cell, WINDOW));
+        let to = span_end(ask, under).expect("under 2 MiB left");
+        assert_eq!(to, cell + 2 * WINDOW);
+        for g in [64u64 << 10, 256 << 10, 1 << 20, WINDOW] {
+            assert_eq!(window_of(cell, to, g), (cell, 2 * WINDOW), "{g}");
+        }
+        assert_eq!(span_end(cell + 0x10_0000, under), None);
+        assert_eq!(span_end(cell + WINDOW - (2048 << 10), under), None);
+        assert_eq!(span_end(cell + WINDOW - (2048 << 10) + 16, under), Some(cell + 2 * WINDOW));
+        assert_eq!(span_end(cell, Some(WINDOW + 1)), Some(cell + 2 * WINDOW));
+    }
 
     #[test]
     fn windows_go_to_the_card_below_eighty_percent_unless_set() {

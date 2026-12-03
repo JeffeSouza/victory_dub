@@ -6401,20 +6401,43 @@ fn buffers_read() -> std::sync::RwLockReadGuard<'static, BTreeMap<(u64, usize), 
     crate::phase2_prof::read_rw(crate::phase2_prof::lock::L_BUFFERS_R, &BUFFERS)
 }
 
+/// Of the 64 buffers that begin last at or below `address`, the last that
+/// reaches `end`: walked, or by the index ([`crate::find_index`]).
+fn holding(map: &BTreeMap<(u64, usize), Entry>, address: u64, end: u64) -> Option<((u64, usize), &Entry)> {
+    if crate::find_index::on() {
+        // (The map is held: nobody bumps the count meanwhile.)
+        let count = crate::find_index::KEYS_CHANGED.load(Ordering::SeqCst);
+        let key = crate::find_index::find(map, count, |e: &Entry| e.end, address, end, 64)?;
+        return map.get_key_value(&key).map(|(k, e)| (*k, e));
+    }
+    map.range(..=(address, usize::MAX)).rev().take(64).find(|(_, e)| e.end >= end).map(|(k, e)| (*k, e))
+}
+
 /// A title buffer exists at `start` (`len` bytes).
 pub(crate) fn register(resource: usize, start: u64, len: u64) {
-    buffers().insert(
+    let mut map = buffers();
+    map.insert(
         (start, resource),
         Entry {
             end: start + len,
             shadow: None,
         },
     );
+    // (Under the lock: no ask sees the new map at the old count.)
+    crate::find_index::KEYS_CHANGED.fetch_add(1, Ordering::SeqCst);
 }
 
 /// The title released it; lists that still hold its copy keep it alive.
 pub(crate) fn unregister(resource: usize, start: u64) {
-    if let Some(entry) = buffers().remove(&(start, resource)) {
+    let removed = {
+        let mut map = buffers();
+        let removed = map.remove(&(start, resource));
+        if removed.is_some() {
+            crate::find_index::KEYS_CHANGED.fetch_add(1, Ordering::SeqCst);
+        }
+        removed
+    };
+    if let Some(entry) = removed {
         if let Some(shadow) = entry.shadow {
             shadow.mark_removed();
         }
@@ -6652,7 +6675,7 @@ pub(crate) fn peek(address: u64, len: u64) -> Option<Arc<Shadow>> {
         return Some(shadow);
     }
     let end = address.checked_add(len.max(1))?;
-    buffers_read().range(..=(address, usize::MAX)).rev().take(64).find(|(_, e)| e.end >= end).and_then(|(_, e)| e.shadow.clone())
+    holding(&buffers_read(), address, end).and_then(|(_, e)| e.shadow.clone())
 }
 
 fn lookup(address: u64, len: u64, any: bool) -> Option<Arc<Shadow>> {
@@ -6663,9 +6686,9 @@ fn lookup(address: u64, len: u64, any: bool) -> Option<Arc<Shadow>> {
     let end = address.checked_add(len.max(1))?;
     let (key, entry_end) = {
         let map = buffers_read();
-        match map.range(..=(address, usize::MAX)).rev().take(64).find(|(_, e)| e.end >= end) {
+        match holding(&map, address, end) {
             // The copy is made already (nearly always).
-            Some((&key, Entry { end: entry_end, shadow: Some(shadow) })) => {
+            Some((key, Entry { end: entry_end, shadow: Some(shadow) })) => {
                 if quick {
                     // (Nobody changes the map while this lock is held.)
                     let changed = BUFFERS_CHANGED.load(Ordering::SeqCst);
@@ -6682,7 +6705,7 @@ fn lookup(address: u64, len: u64, any: bool) -> Option<Arc<Shadow>> {
                 }
                 return Some(shadow.clone());
             }
-            Some((&key, Entry { end: entry_end, shadow: None })) => (key, *entry_end),
+            Some((key, Entry { end: entry_end, shadow: None })) => (key, *entry_end),
             None => {
                 drop(map);
                 return loose(address, end, len <= 1, any);
@@ -6939,8 +6962,7 @@ fn longest_tail(windows: impl Iterator<Item = (u64, u64)>, address: u64, end: u6
 pub(crate) fn in_buffer(address: u64, len: u64) -> Option<(u64, u64)> {
     let end = address.checked_add(len)?;
     let map = buffers_read();
-    let found = map.range(..=(address, usize::MAX)).rev().take(64).find(|(_, e)| e.end >= end);
-    found.map(|(k, e)| (k.0, e.end - k.0))
+    holding(&map, address, end).map(|(k, e)| (k.0, e.end - k.0))
 }
 
 /// Whether a title buffer of at most `most` bytes lies in `[address, address

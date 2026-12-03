@@ -45,6 +45,7 @@ static HEAP: mimalloc::MiMalloc = mimalloc::MiMalloc;
 mod faultbook;
 #[cfg(windows)]
 mod cores;
+mod find_index;
 pub mod descriptor;
 pub mod device;
 #[cfg(windows)]

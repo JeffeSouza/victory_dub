@@ -63,6 +63,13 @@ Em relação ao victory-amd, organizado pelas "waves" de mudança (cada uma é u
 **Estabilidade do envio de comandos**
 - Port do PR #132 do [jaxe](https://github.com/eikkapine/jaxe): quando a fila de envio para esperando um frame que nunca é apresentado, depois de 2 s ela solta o comando mais antigo em vez de congelar até o jogo fechar (`VICTORY_STALL_FORCE_MS`, `0` desliga). Um travamento de mais de 5 s fica registrado no log.
 
+**Fluidez do lado da CPU (ports de dezembro)**
+- `VICTORY_TITLE_PRIORITY_MAX=0` (do [Darner](https://codeberg.org/TrustNo1-Coder/Darner)): as threads "highest" do jogo ficam em prioridade normal e param de tomar os núcleos da thread de envio. O áudio continua em prioridade máxima.
+- `VICTORY_MAP_ONCE=1` (do Foxhound / VIctory-NVIDIA): os mapeamentos de páginas anotam o que mudou para a fila de texturas de uma vez, no fim da chamada, em vez de pegar a trava a cada trecho.
+- `VICTORY_ROOT_WINDOW_SPAN=1` (do [Vilocity](https://codeberg.org/Voidopcode/Vilocity)): corrige a lataria dos carros batidos, que lia zeros quando os dados cruzavam o limite de 4 MiB da cópia.
+- `VICTORY_GUARD_REST=500` e `VICTORY_PIPELINE_WAIT_MS=100` (valores do Vilocity): a pausa de um bloco recém-escrito cai de 3 para 0,5 ms e a espera por pipeline novo cai de 500 para 100 ms por frame.
+- Na RX 6600, com os cinco ligados juntos: nas áreas médias o tempo de frame caiu 5–8 ms na mediana e 10–20 ms no p95 (o jogo fica mais liso). Na área pesada da cidade o FPS quase não muda, porque ali o limite é a GPU. Todos são desligados por padrão.
+
 ## Onde está o desempenho
 
 Na RX 6600 com 32 GB de RAM, sem frame generation e sem baixar a qualidade:
@@ -80,6 +87,11 @@ Para ligar se quiser:
 | Switch | O que faz |
 |---|---|
 | `VICTORY_HEAP_TWIN=1` | Cópia do heap gráfico na VRAM (veja acima). Precisa de ReBAR |
+| `VICTORY_TITLE_PRIORITY_MAX=0` | Threads "highest" do jogo em prioridade normal (veja acima) |
+| `VICTORY_MAP_ONCE=1` | Mapeamentos de páginas com uma trava por chamada |
+| `VICTORY_ROOT_WINDOW_SPAN=1` | Corrige a lataria de carros batidos |
+| `VICTORY_GUARD_REST=500` | Pausa de 0,5 ms (em vez de 3) para blocos recém-escritos |
+| `VICTORY_PIPELINE_WAIT_MS=100` | Espera de no máximo 100 ms por frame por pipelines novos (em vez de 500) |
 | `VICTORY_RAYMISS_SKIP=1` | Pula o passe de raios perdidos dos reflexos com RT desligado (mais rápido, mas deixa manchas escuras na água) |
 | `VICTORY_SCOPED_BARRIERS=1` | Barreiras por recurso (a opção do launcher). Faz a névoa piscar olhando para o sol |
 
@@ -125,7 +137,8 @@ Saem `target\release\victory.exe` e `launcher\target\release\victory-launcher.ex
 - [eikkapine/victory-amd](https://github.com/eikkapine/victory-amd), o fork AMD de onde este saiu.
 - [jaxe](https://github.com/eikkapine/jaxe), de onde veio a correção do travamento do envio (PR #132).
 - [RAZDA4A-XEN](https://github.com/crossducking/RAZDA4A-XEN), Foxhound, Leila, VIctory-AMD-4K, VIctory-Near e VIctory-NVIDIA, de onde vieram vários ports.
-- [Darner](https://codeberg.org/TrustNo1-Coder/Darner), de onde veio o `VICTORY_HEAP_TWIN`.
+- [Darner](https://codeberg.org/TrustNo1-Coder/Darner), de onde vieram o `VICTORY_HEAP_TWIN` e o `VICTORY_TITLE_PRIORITY_MAX`.
+- [Vilocity](https://codeberg.org/Voidopcode/Vilocity), de onde veio o `VICTORY_ROOT_WINDOW_SPAN`.
 
 ## Licença
 

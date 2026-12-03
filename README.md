@@ -105,6 +105,7 @@ Para ligar se quiser:
 | `VICTORY_SCOPED_BARRIERS=1` | Barreiras por recurso (a opção do launcher). Faz a névoa piscar olhando para o sol |
 | `VICTORY_NARROW_BARRIER=1` | Cada barreira de grupo dos compute shaders leva só o fence de UAV de que precisa (do Vesper). Na RX 6600 não muda nada (o driver já faz isso); pode ajudar em outras placas |
 | `VICTORY_RDNA_WAVE32=1` | Em placas AMD RDNA, roda em wave32 os compute shaders wave64 que não trocam dados entre as duas metades da wave (do Vesper). Na RX 6600 nenhum dos shaders pesados se encaixa; pode ajudar em outras placas |
+| `VICTORY_FAST_PUBLISH=1` | Os blocos de memória do jogo já conferidos são marcados como limpos sem a trava dos guards (do Darner, PR #314). Na RX 6600 não muda o FPS nem a espera pela trava; pode ajudar em outras máquinas |
 
 O launcher já liga estes sozinho; só mexa para mudar o valor:
 
@@ -148,7 +149,7 @@ Saem `target\release\victory.exe` e `launcher\target\release\victory-launcher.ex
 - [eikkapine/victory-amd](https://github.com/eikkapine/victory-amd), o fork AMD de onde este saiu.
 - [jaxe](https://github.com/eikkapine/jaxe), de onde veio a correção do travamento do envio (PR #132).
 - [RAZDA4A-XEN](https://github.com/crossducking/RAZDA4A-XEN), Foxhound, Leila, VIctory-AMD-4K, VIctory-Near e VIctory-NVIDIA, de onde vieram vários ports.
-- [Darner](https://codeberg.org/TrustNo1-Coder/Darner), de onde vieram o `VICTORY_HEAP_TWIN` e o `VICTORY_TITLE_PRIORITY_MAX`.
+- [Darner](https://codeberg.org/hatch/Darner), de onde vieram o `VICTORY_HEAP_TWIN`, o `VICTORY_TITLE_PRIORITY_MAX` e o `VICTORY_FAST_PUBLISH`.
 - [Vilocity](https://codeberg.org/Voidopcode/Vilocity), de onde vieram o `VICTORY_ROOT_WINDOW_SPAN` e o rodízio das texturas (`VICTORY_TEXTURE_TURN_MAX`).
 - [VIctory-Hydra](https://github.com/ToLIManl/VIctory-Hydra) e ReVIctory, de onde vieram o `VICTORY_TAKE_BLOCKS` e o `VICTORY_TITLE_SUBMIT_MERGE`.
 - [Vesper](https://github.com/monte-alt/vesper), de onde vieram o `VICTORY_NARROW_BARRIER` e o `VICTORY_RDNA_WAVE32`.

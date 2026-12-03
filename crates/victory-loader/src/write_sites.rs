@@ -280,17 +280,42 @@ pub unsafe fn apply(name: &str, base: usize, size: usize, list: &str) -> usize {
     done
 }
 
-/// [`apply`] with the file `VICTORY_WRITE_SITES` names.
+/// Build 1.0.2.1's two "drawn this frame" flag stores (`or byte [r9+9eh], 1` and `or byte
+/// [r9+31h], 80h`), raised again at nearly every use in memory the card reads: the places
+/// `VICTORY_WRITE_SITES=auto` changes (after Darner, from a contributor's performance fork).
+pub const KNOWN_1_0_2_1: &[u32] = &[0x4e9_d2ae, 0x4e9_d821];
+
+/// The list [`apply`] takes for the image `name`: one line a place of `known`.
+fn known_list(name: &str, known: &[u32]) -> String {
+    known.iter().map(|offset| format!("{name} {offset:x}
+")).collect()
+}
+
+/// [`apply`] with the file `VICTORY_WRITE_SITES` names, or with `auto` the places `known` (the
+/// known build's; none for another build). Unset: nothing.
+///
+/// Measured by Darner's source on an RTX 5080 / i9-13900K with the known build's two places:
+/// write faults above 4 GiB 53-63k -> 16-23k per 10 s, the submitting thread 33.8 -> 31.6 ms a
+/// frame.
 ///
 /// # Safety
 /// As [`apply`].
-pub unsafe fn apply_asked(name: &str, base: usize, size: usize) {
+pub unsafe fn apply_asked(name: &str, base: usize, size: usize, known: &[u32]) {
     let Some(file) = std::env::var_os("VICTORY_WRITE_SITES") else {
         return;
     };
-    let Ok(list) = std::fs::read_to_string(Path::new(&file)) else {
-        return;
+    let list = if file == "auto" {
+        known_list(name, known)
+    } else {
+        let Ok(list) = std::fs::read_to_string(Path::new(&file)) else {
+            return;
+        };
+        list
     };
+    if list.is_empty() {
+        tracing::info!(image = name, "VICTORY_WRITE_SITES=auto: no places known for this build");
+        return;
+    }
     // SAFETY: by the caller.
     let places = unsafe { apply(name, base, size, &list) };
     tracing::info!(image = name, places, "writes of the title's that look first (VICTORY_WRITE_SITES)");
@@ -299,6 +324,15 @@ pub unsafe fn apply_asked(name: &str, base: usize, size: usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn known_places_become_lines_of_the_list() {
+        let list = known_list("image.exe", &[0x4e9_d2ae, 0x10]);
+        assert_eq!(list, "image.exe 4e9d2ae
+image.exe 10
+");
+        assert!(known_list("x", &[]).is_empty());
+    }
 
     #[test]
     fn what_can_be_looked_at_first() {

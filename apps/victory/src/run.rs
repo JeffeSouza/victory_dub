@@ -11,6 +11,10 @@ mod fsr_4k;
 #[cfg(any(windows, test))]
 const SKIP_CPU_CHECK_ENV: &str = "VICTORY_SKIP_CPU_CHECK";
 
+/// The original executable's SHA-256 of build 1.0.2.1, whose places the
+/// title-code changes below know.
+const BUILD_1_0_2_1: &str = "b99f876b74d4a77f03af5f878223b27bd647b5c35a79d5decd9f716504239e93";
+
 #[cfg(any(windows, test))]
 fn skip_cpu_check(value: Option<&str>) -> bool {
     value == Some("1")
@@ -339,8 +343,14 @@ pub fn run(
     }
     if execute {
         let size = image.info().size_of_image as usize;
+        // (`auto`: build 1.0.2.1's places; none for another build.)
+        let known = if hash.eq_ignore_ascii_case(BUILD_1_0_2_1) {
+            victory_loader::write_sites::KNOWN_1_0_2_1
+        } else {
+            &[][..]
+        };
         // SAFETY: the image stays mapped, and nothing of it has run yet.
-        unsafe { victory_loader::write_sites::apply_asked(&image_name, image.base(), size) };
+        unsafe { victory_loader::write_sites::apply_asked(&image_name, image.base(), size, known) };
     }
     // Keyboard key caps over the title's button pictures (VICTORY_PROMPTS=keys,
     // after Marvisak/VIctory#3433 + R27-Teclas-01), for build 1.0.2.1.
@@ -372,9 +382,7 @@ pub fn run(
     // last three (transient pool, per-frame arenas, constant heaps) get a twin
     // in the card's memory. Off, or another build: nothing changes.
     #[cfg(windows)]
-    if execute
-        && hash.eq_ignore_ascii_case("b99f876b74d4a77f03af5f878223b27bd647b5c35a79d5decd9f716504239e93")
-    {
+    if execute && hash.eq_ignore_ascii_case(BUILD_1_0_2_1) {
         victory_hle::heap_twin_layout(0xb90_0000, 0xb0_0000, 0x4_2000);
     }
     // Renderer port #2 (VICTORY_PORT_DESCRIPTORS=1): the title's stores of

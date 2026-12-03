@@ -6496,6 +6496,11 @@ pub(crate) fn find(address: u64, len: u64) -> Option<Arc<Shadow>> {
 /// always did; where the next cell is not all there ([`span_there`]), the
 /// cell's own window as before. After Vilocity 47acb4c (GPL-3.0).
 pub(crate) fn find_root(address: u64) -> Option<Arc<Shadow>> {
+    // (`VICTORY_STREAM_BOUND`: up to the next texture in use, when one starts
+    // in the cell; the span below is for a view with nothing there.)
+    if let Some(len) = stream_bound_len(address) {
+        return find(address, len);
+    }
     if let Some(to) = span_end(address, root_span())
         && in_buffer(address, 1).is_none()
         && span_there(to)
@@ -6505,6 +6510,56 @@ pub(crate) fn find_root(address: u64) -> Option<Arc<Shadow>> {
         return Some(shadow);
     }
     find(address, 1)
+}
+
+/// `VICTORY_STREAM_BOUND=1` (off): a root shader-resource view a mesh program
+/// reads its vertex stream through ([`find_root`]) is taken as reaching up to
+/// the next texture in use, not to the end of its 4 MiB cell. The title
+/// streams a model's vertices in beside its textures, one after the other:
+/// in SandBar's measurement half of 8,107 stream addresses lay 85 KB or less
+/// below the next texture, all of them together 692 MB against 2.8 GB of
+/// whole windows. Pays only with a grid finer than the cell
+/// (`VICTORY_WINDOW_KB`, with `VICTORY_WINDOW_TAILS=1`): on the 4 MiB grid a
+/// sized ask names its whole cell all the same. The texture index behind it
+/// (`crate::texture::next_texture_after`) is kept only with the switch.
+/// After Foxhound 0aab0c5 / VIctory-SandBar e4142045 (there 22.7-23.9 to
+/// 24.7-25.6 fps and about 1 GB less card memory), GPL-3.0.
+pub(crate) fn stream_bound() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = std::env::var_os("VICTORY_STREAM_BOUND").is_some_and(|v| v == "1");
+        if on {
+            tracing::info!("VICTORY_STREAM_BOUND: root views of vertex streams reach up to the next texture in use");
+        }
+        on
+    })
+}
+
+/// [`find`] of a root shader-resource view outside the root view table
+/// (`draw.rs`, `root_view`): with [`stream_bound`], up to the next texture in
+/// use; else an ask without a length, as before.
+pub(crate) fn find_stream(address: u64) -> Option<Arc<Shadow>> {
+    match stream_bound_len(address) {
+        Some(len) => find(address, len),
+        None => find(address, 1),
+    }
+}
+
+/// [`stream_len`] with the textures in use, with [`stream_bound`] on.
+fn stream_bound_len(address: u64) -> Option<u64> {
+    if !stream_bound() {
+        return None;
+    }
+    stream_len(address, |a, limit| crate::texture::next_texture_after(a as usize, limit as usize).map(|n| n as u64))
+}
+
+/// The length a root view at `address` takes with [`stream_bound`]: to the
+/// next texture `next(address, limit)` finds below the end of the ask's
+/// cell, 64 KiB at least and not past that end; `None` with none there.
+fn stream_len(address: u64, next: impl Fn(u64, u64) -> Option<u64>) -> Option<u64> {
+    let limit = (address & !(WINDOW - 1)).checked_add(WINDOW)?;
+    let next = next(address, limit)?;
+    Some((next - address).max(64 << 10).min(limit - address))
 }
 
 /// `VICTORY_ROOT_WINDOW_SPAN=1`: a root shader-resource view outside buffer
@@ -7284,8 +7339,27 @@ pub(crate) fn exact_line(frames: f64) {
 mod window_tests {
     use super::{
         WINDOW, bar_line, cover, default_card_limits_mb, grid, holder, longest_tail, resolve_card_limits,
-        span_end, tail_of, window_of, window_victims,
+        span_end, stream_len, tail_of, window_of, window_victims,
     };
+
+    /// A stream reaches to the next texture, 64 KiB at least and never past
+    /// its cell; with no texture there it is an ask without a length.
+    #[test]
+    fn a_stream_reaches_to_the_next_texture() {
+        let at = 5 * WINDOW + 0x3000;
+        let limit = 6 * WINDOW;
+        let next = |n: Option<u64>| {
+            move |a: u64, l: u64| {
+                assert_eq!((a, l), (at, limit));
+                n
+            }
+        };
+        assert_eq!(stream_len(at, next(Some(at + 0x2_0000))), Some(0x2_0000));
+        assert_eq!(stream_len(at, next(Some(at + 0x100))), Some(64 << 10), "64 KiB at least");
+        assert_eq!(stream_len(at, next(None)), None);
+        let near = 6 * WINDOW - 0x1000;
+        assert_eq!(stream_len(near, |_, l| Some(l - 0x800)), Some(0x1000), "not past the cell");
+    }
 
     /// With `VICTORY_ROOT_WINDOW_SPAN`, a root view with little left in its
     /// 4 MiB cell takes the window of that cell and the next; without it, or

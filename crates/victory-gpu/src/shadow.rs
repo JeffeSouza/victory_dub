@@ -2708,6 +2708,24 @@ fn land_echo() -> bool {
     crate::toggled!("VICTORY_LAND_ECHO")
 }
 
+/// `VICTORY_TAKE_BLOCKS=1` (off): a refresh of a copy the card holds compares
+/// every 4 KiB page of what counts as written with the CPU's side, not only
+/// the pages a landing was noted in ([`land_echo`]), and sends up only those
+/// that differ. A page the title's write marked whole but left the same costs
+/// a compare instead of a send. After VIctory-Hydra 5d7f3ef / 207130a
+/// (`VICTORY_EXP_TAKE_BLOCKS`, from mandy-main; there -18.9 MB a frame sent,
+/// -1.8 ms of GPU time), GPL-3.0.
+fn take_blocks() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = std::env::var_os("VICTORY_TAKE_BLOCKS").is_some_and(|v| v == "1");
+        if on {
+            tracing::info!("VICTORY_TAKE_BLOCKS: refreshes compare every written 4 KiB page before sending it up");
+        }
+        on
+    })
+}
+
 /// Since the last frame-rate line: bytes found to be a landing's alone, and
 /// bytes a landing was noted in that were the title's too.
 pub(crate) static ECHO: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
@@ -3581,7 +3599,7 @@ mod landing_tests {
         // Page 2: the title's too.
         write(2);
         let (from, to) = page(0, 6);
-        copy.take_landed(from, to);
+        copy.take_landed(from, to, false);
         let mut dirty = copy.take_dirty();
         dirty.sort_unstable();
         let part = |a: usize, b: usize| (a * KERNEL_PAGE, b * KERNEL_PAGE);
@@ -3589,13 +3607,32 @@ mod landing_tests {
         assert_eq!(side[2 * KERNEL_PAGE + 9], 8);
         // Looked at: from here on as any other.
         let (from, to) = page(1, 2);
-        copy.take_landed(from, to);
+        copy.take_landed(from, to, false);
         assert_eq!(copy.take_dirty(), [part(1, 2)]);
         // In part: looked at again when the rest is.
         copy.note_landing(3 * KERNEL_PAGE, 3 * KERNEL_PAGE + 1);
         let (from, to) = page(3, 4);
-        copy.take_landed(from, from + 100);
-        copy.take_landed(from, to);
+        copy.take_landed(from, from + 100, false);
+        copy.take_landed(from, to, false);
+        assert_eq!(copy.take_dirty(), []);
+        drop(room);
+    }
+
+    /// With every page compared (`VICTORY_TAKE_BLOCKS`), and no landing
+    /// noted, only the pages whose bytes differ are sent up.
+    #[test]
+    fn every_page_compared_sends_only_those_that_differ() {
+        const PAGES: usize = 4;
+        let room = vec![7u8; (PAGES + 1) * KERNEL_PAGE];
+        let title = (room.as_ptr() as usize).next_multiple_of(KERNEL_PAGE);
+        let mut side = vec![7u8; PAGES * KERNEL_PAGE];
+        let copy = Shadow::unbacked(title as u64, side.as_mut_ptr(), side.len() as u64, true);
+        // SAFETY: in `room`.
+        unsafe { ((title + 3 * KERNEL_PAGE + 1) as *mut u8).write_volatile(9) }
+        copy.take_landed(title, title + PAGES * KERNEL_PAGE, true);
+        assert_eq!(copy.take_dirty(), [(3 * KERNEL_PAGE, 4 * KERNEL_PAGE)]);
+        assert_eq!(side[3 * KERNEL_PAGE + 1], 9);
+        copy.take_landed(title, title + PAGES * KERNEL_PAGE, true);
         assert_eq!(copy.take_dirty(), []);
         drop(room);
     }
@@ -5265,8 +5302,9 @@ impl Shadow {
     /// [`Shadow::take`] of `[from, to)`, which the copy held before and which
     /// is written since: where it may be only the landing that wrote it, the
     /// 4 KiB that title memory and the CPU's side have alike are left as they
-    /// are, and nothing of them is sent ([`land_echo`]).
-    fn take_landed(&self, from: usize, to: usize) -> usize {
+    /// are, and nothing of them is sent ([`land_echo`]). With `all`
+    /// ([`take_blocks`]), every 4 KiB page of `[from, to)` is compared so.
+    fn take_landed(&self, from: usize, to: usize, all: bool) -> usize {
         thread_local! {
             static TITLE: std::cell::RefCell<Vec<u8>> = const { std::cell::RefCell::new(Vec::new()) };
         }
@@ -5275,16 +5313,23 @@ impl Shadow {
         // Runs of pages noted, and not noted (any more).
         let mut runs: Vec<(usize, usize, bool)> = Vec::new();
         {
-            let mut bits = self.landings.lock().unwrap_or_else(|e| e.into_inner());
+            // (Every page is compared and no landing is noted: the bits are
+            // left alone, and their lock is not taken.)
+            let mut bits = (!all || self.landing.load(Ordering::Relaxed))
+                .then(|| self.landings.lock().unwrap_or_else(|e| e.into_inner()));
             let mut at = from;
             while at < to {
                 let next = ((at / KERNEL_PAGE + 1) * KERNEL_PAGE).min(to);
                 let page = at / KERNEL_PAGE - first;
-                let noted = bits.get(page / 64).is_some_and(|word| word >> (page % 64) & 1 != 0);
-                // (A page looked at in part is looked at again.)
-                if noted && next - at == KERNEL_PAGE {
-                    bits[page / 64] &= !(1 << (page % 64));
+                let mut noted = false;
+                if let Some(bits) = bits.as_mut() {
+                    noted = bits.get(page / 64).is_some_and(|word| word >> (page % 64) & 1 != 0);
+                    // (A page looked at in part is looked at again.)
+                    if noted && next - at == KERNEL_PAGE {
+                        bits[page / 64] &= !(1 << (page % 64));
+                    }
                 }
+                let noted = noted || all;
                 match runs.last_mut() {
                     Some(last) if last.2 == noted && next - last.0 <= PAGE => last.1 = next,
                     _ => runs.push((at, next, noted)),
@@ -5332,8 +5377,11 @@ impl Shadow {
             static TITLE: std::cell::RefCell<Vec<u8>> = const { std::cell::RefCell::new(Vec::new()) };
         }
         let Some(card) = self.card.as_ref().filter(|_| !self.data.is_null() && (self.changes_only.load(Ordering::Relaxed) || send_changed())) else {
-            if known && self.card.is_some() && !self.data.is_null() && self.landing.load(Ordering::Acquire) && land_echo() && !crate::host::upcheck::on() {
-                return self.take_landed(from, to);
+            if known && self.card.is_some() && !self.data.is_null() && !crate::host::upcheck::on() {
+                let blocks = take_blocks();
+                if blocks || self.landing.load(Ordering::Acquire) && land_echo() {
+                    return self.take_landed(from, to, blocks);
+                }
             }
             return self.copy(from, to);
         };

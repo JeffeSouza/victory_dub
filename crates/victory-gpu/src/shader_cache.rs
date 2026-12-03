@@ -155,6 +155,15 @@ fn build() -> [u8; BUILD_LEN] {
         if victory_shader::emit::memory_uint4() {
             bytes.extend_from_slice(b"VICTORY_MEMORY_UINT4=1");
         }
+        // Vesper's translator options: a barrier's fences and a wave64
+        // program's width. Only when on (read as the translator reads them),
+        // so the translations cached without them keep their key.
+        for name in ["VICTORY_NARROW_BARRIER", "VICTORY_RDNA_WAVE32"] {
+            if std::env::var_os(name).is_some_and(|v| v == "1") {
+                bytes.extend_from_slice(name.as_bytes());
+                bytes.extend_from_slice(b"=1");
+            }
+        }
         bytes
     });
     let mut hash = blake3::Hasher::new();

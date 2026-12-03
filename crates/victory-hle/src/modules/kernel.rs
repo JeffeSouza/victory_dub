@@ -425,11 +425,43 @@ fn title_priority(asked: i32) -> i32 {
     }
 }
 
-/// [`title_priority`].
+/// `VICTORY_TITLE_PRIORITY_MAX=n` (-1 to 2, off by default): every title
+/// thread held at `n` at most for the whole run, but for "time critical"
+/// (the title's audio thread), which is kept. Ten of the title's job threads
+/// ask for "highest" and spin while they wait; above the submitting thread
+/// and its helpers ("above normal") they take their processors from them.
+/// With `n = 0` the frame in the heavy part went from 44.7 to 40.8 ms on a
+/// 6-core CPU. After Darner (codeberg.org/TrustNo1-Coder/Darner,
+/// GPL-3.0-or-later).
+fn priority_max() -> Option<i32> {
+    static MAX: std::sync::OnceLock<Option<i32>> = std::sync::OnceLock::new();
+    *MAX.get_or_init(|| {
+        let max = std::env::var("VICTORY_TITLE_PRIORITY_MAX")
+            .ok()
+            .and_then(|v| v.trim().parse::<i32>().ok())
+            .map(|n| n.clamp(-1, 2));
+        if let Some(n) = max {
+            tracing::info!(n, "the title's thread priorities are capped (VICTORY_TITLE_PRIORITY_MAX), time critical kept");
+        }
+        max
+    })
+}
+
+/// `given` held at `max` at most, "time critical" kept ([`priority_max`]).
+fn held_at(given: i32, max: Option<i32>) -> i32 {
+    const TIME_CRITICAL: i32 = 15;
+    match max {
+        Some(max) if given != TIME_CRITICAL => given.min(max),
+        _ => given,
+    }
+}
+
+/// [`title_priority`], held at [`priority_max`].
 pub extern "system" fn SetThreadPriority(thread: *mut c_void, priority: i32) -> i32 {
     static AS_SET: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     let as_set = *AS_SET.get_or_init(|| std::env::var_os("VICTORY_TITLE_PRIORITIES").is_some_and(|v| v == "0"));
     let priority = if as_set { priority } else { title_priority(priority) };
+    let priority = held_at(priority, priority_max());
     // SAFETY: the title passes a thread handle.
     unsafe { windows_sys::Win32::System::Threading::SetThreadPriority(thread, priority) }
 }
@@ -856,6 +888,18 @@ mod tests {
         })
         .join()
         .unwrap();
+    }
+
+    /// `VICTORY_TITLE_PRIORITY_MAX`: highest and above normal held at the
+    /// cap, time critical kept, the rest unchanged; off, nothing changes.
+    #[test]
+    fn priority_max_holds_all_but_time_critical() {
+        let asks = [-15, -2, -1, 0, 1, 2, 15];
+        let held = |max| -> Vec<i32> { asks.iter().map(|&p| held_at(title_priority(p), max)).collect() };
+        assert_eq!(held(None), [-1, -1, -1, 0, 1, 2, 15]);
+        assert_eq!(held(Some(0)), [-1, -1, -1, 0, 0, 0, 15]);
+        assert_eq!(held(Some(1)), [-1, -1, -1, 0, 1, 1, 15]);
+        assert_eq!(held(Some(-1)), [-1, -1, -1, -1, -1, -1, 15]);
     }
 
     #[test]

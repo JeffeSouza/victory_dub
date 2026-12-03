@@ -4094,6 +4094,13 @@ fn bump_remap_epoch() {
     REMAP_EPOCH.fetch_add(1, std::sync::atomic::Ordering::Release);
 }
 
+/// Runs `f`, which changes many mappings of title memory on this thread: the
+/// texture pass's notes of them are recorded at its end, at once
+/// (`VICTORY_MAP_ONCE`, `crate::descriptor::host::remapped_gathered`).
+pub fn title_memory_notes_gathered<R>(f: impl FnOnce() -> R) -> R {
+    crate::descriptor::host::remapped_gathered(f)
+}
+
 pub fn title_memory_remapped(at: usize, len: usize) {
     bump_remap_epoch();
     crate::host::card_steps::invalidate_mapped_range(at, len);

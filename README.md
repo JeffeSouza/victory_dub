@@ -106,6 +106,7 @@ Para ligar se quiser:
 | `VICTORY_NARROW_BARRIER=1` | Cada barreira de grupo dos compute shaders leva só o fence de UAV de que precisa (do Vesper). Na RX 6600 não muda nada (o driver já faz isso); pode ajudar em outras placas |
 | `VICTORY_RDNA_WAVE32=1` | Em placas AMD RDNA, roda em wave32 os compute shaders wave64 que não trocam dados entre as duas metades da wave (do Vesper). Na RX 6600 nenhum dos shaders pesados se encaixa; pode ajudar em outras placas |
 | `VICTORY_FAST_PUBLISH=1` | Os blocos de memória do jogo já conferidos são marcados como limpos sem a trava dos guards (do Darner, PR #314). Na RX 6600 não muda o FPS nem a espera pela trava; pode ajudar em outras máquinas |
+| `VICTORY_HYBRID_OFFLOAD=1` | Em CPUs Intel com P-cores e E-cores (pelo menos 4 E-cores), o trabalho de fundo (pipelines, DirectStorage, uploads antecipados, sweep e as compilações do driver D3D) roda nos E-cores. No i5-12600K com RX 6600 não muda o FPS |
 
 O launcher já liga estes sozinho; só mexa para mudar o valor:
 

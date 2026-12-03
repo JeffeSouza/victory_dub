@@ -563,16 +563,74 @@ pub(crate) fn name(kind: &str, root: &[u8], code: &[&[u8]], state: &str) -> Stri
     h.finalize().to_hex()[..32].to_owned()
 }
 
+/// How often a pipeline the driver refused for want of memory is asked for
+/// again ([`retrying`]): a refused pipeline is never asked for again in the
+/// run, so a moment of memory pressure lost its draws for the whole session
+/// (from jaxe). `VICTORY_PIPELINE_RETRIES=<n>`, default 4; 0: not again, as
+/// before.
+fn retries() -> u32 {
+    static N: OnceLock<u32> = OnceLock::new();
+    *N.get_or_init(|| std::env::var("VICTORY_PIPELINE_RETRIES").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(4))
+}
+
+/// The wait before the first retry; doubled before each next one (25, 50,
+/// 100, 200 ms: 375 ms at most with the default four).
+const RETRY_FIRST_MS: u64 = 25;
+
+/// Pipelines asked for again after a transient refusal, and of them those
+/// made in the end, since the start.
+pub(crate) static RETRIED: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
+
+/// Whether a refusal with `code` may go away by itself: the system or the
+/// card out of memory or commit. A compile or validation error
+/// (`E_INVALIDARG`, `E_FAIL`, ...) and a removed device never do.
+fn transient(code: windows::core::HRESULT) -> bool {
+    const NOT_ENOUGH_MEMORY: windows::core::HRESULT = windows::core::HRESULT(0x8007_0008_u32 as i32);
+    const COMMITMENT_LIMIT: windows::core::HRESULT = windows::core::HRESULT(0x8007_05AF_u32 as i32);
+    code == windows::Win32::Foundation::E_OUTOFMEMORY || code == NOT_ENOUGH_MEMORY || code == COMMITMENT_LIMIT
+}
+
+/// `create`, asked again up to `tries` times while it fails with a
+/// [`transient`] code, waiting `first_ms` before the first retry and twice
+/// as long before each next one; out of memory also lets the host give
+/// back what it holds idle first.
+fn retrying<T>(
+    tries: u32,
+    first_ms: u64,
+    mut create: impl FnMut() -> windows::core::Result<T>,
+) -> windows::core::Result<T> {
+    let mut made = create();
+    for n in 0..tries {
+        let Err(e) = &made else { break };
+        if !transient(e.code()) {
+            break;
+        }
+        if n == 0 {
+            RETRIED[0].fetch_add(1, Ordering::Relaxed);
+        }
+        tracing::warn!(error = %e, retry = n + 1, "host pipeline refused for want of memory; asking again");
+        if let Some(h) = crate::host::host() {
+            h.emergency_reclaim(false, "pipeline E_OUTOFMEMORY");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(first_ms << n));
+        made = create();
+        if made.is_ok() {
+            RETRIED[1].fetch_add(1, Ordering::Relaxed);
+        }
+    }
+    made
+}
+
 /// The pipeline named `name`: loaded from the library by `load` if it is
 /// there with the same description, else made by `create` and stored.
 pub(crate) fn pipeline(
     name: &str,
     load: impl FnOnce(&ID3D12PipelineLibrary1, PCWSTR) -> windows::core::Result<ID3D12PipelineState>,
-    create: impl FnOnce() -> windows::core::Result<ID3D12PipelineState>,
+    mut create: impl FnMut() -> windows::core::Result<ID3D12PipelineState>,
 ) -> windows::core::Result<ID3D12PipelineState> {
-    let create = || {
+    let mut create = || {
         let _creating = crate::timeline::span("pipeline: create a PSO in the driver");
-        create()
+        retrying(retries(), RETRY_FIRST_MS, &mut create)
     };
     let wide = HSTRING::from(name);
     let Some(library) = library() else {
@@ -826,6 +884,8 @@ pub(crate) fn save(now: bool) {
             made = MADE.load(Ordering::Relaxed),
             loaded = LOADED.load(Ordering::Relaxed),
             started_early = EARLY.load(Ordering::Relaxed),
+            retried = RETRIED[0].load(Ordering::Relaxed),
+            made_on_retry = RETRIED[1].load(Ordering::Relaxed),
             slow_this_run = SLOW_NOW.load(Ordering::Relaxed),
             new_static_samplers = super::sampler_order::NEW.load(Ordering::Relaxed),
             "host pipeline library saved"
@@ -985,6 +1045,34 @@ pub(crate) fn note_used(key: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Out of memory is asked again (and stops at the first success, or
+    /// after `tries`); a compile or validation error never is.
+    #[test]
+    fn only_transient_refusals_are_retried() {
+        use windows::Win32::Foundation::{E_INVALIDARG, E_OUTOFMEMORY};
+        let fails = |code, until: u32| {
+            let mut calls = 0u32;
+            let made = retrying(4, 0, || {
+                calls += 1;
+                if calls <= until { Err(windows::core::Error::from(code)) } else { Ok(calls) }
+            });
+            (made.is_ok(), calls)
+        };
+        assert_eq!(fails(E_OUTOFMEMORY, 2), (true, 3), "made on the second retry");
+        assert_eq!(fails(E_OUTOFMEMORY, 99), (false, 5), "the first try and four retries");
+        assert_eq!(fails(E_INVALIDARG, 99), (false, 1), "never again");
+        assert_eq!(fails(windows::core::HRESULT(0x8007_05AF_u32 as i32), 1), (true, 2), "commitment limit");
+        let mut calls = 0;
+        assert!(
+            retrying(0, 0, || -> windows::core::Result<()> {
+                calls += 1;
+                Err(E_OUTOFMEMORY.into())
+            })
+            .is_err()
+        );
+        assert_eq!(calls, 1, "VICTORY_PIPELINE_RETRIES=0: as before");
+    }
 
     #[test]
     fn names_change_with_what_goes_into_the_pipeline() {

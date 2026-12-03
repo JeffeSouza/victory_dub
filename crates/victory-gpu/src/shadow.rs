@@ -7223,11 +7223,13 @@ pub(crate) fn exact(address: u64, len: u64) -> Option<Arc<Shadow>> {
     if map.len() >= EXACT_SWEEP_AT.load(Ordering::Relaxed).max(MANY) {
         let before = map.len();
         // Held by the map alone (no list), its buffer by the copy alone (no
-        // slot shows it), and not asked for lately.
+        // slot shows it), and not asked for lately. (The cheap question
+        // first: a copy asked for lately needs no COM call; after Vilocity
+        // f557010.)
         map.retain(|_, (shadow, used)| {
-            let keep = Arc::strong_count(shadow) > 1
-                || crate::host::references(&shadow.buffer) > 1
-                || used.load(Ordering::Relaxed) + LATELY > now;
+            let keep = used.load(Ordering::Relaxed) + LATELY > now
+                || Arc::strong_count(shadow) > 1
+                || crate::host::references(&shadow.buffer) > 1;
             if !keep {
                 shadow.mark_removed();
             }

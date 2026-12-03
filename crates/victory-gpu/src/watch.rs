@@ -2300,8 +2300,55 @@ fn open_faulted(at: usize) -> (usize, std::time::Duration) {
     }
 }
 
+/// [`Guards::clean`] and [`Guards::held`], out of the lock so that
+/// [`publish_iter`] can read them without it (`VICTORY_FAST_PUBLISH`). Their
+/// bits are atomic and change only as before: under the guards' lock, alone,
+/// or shared by the holder of the block's claim.
+static CLEAN: Blocks = Blocks::new();
+static HELD: Blocks = Blocks::new();
+
+/// `VICTORY_FAST_PUBLISH=1` (off; after Darner's lock-free `publish_range`,
+/// hatch/Darner PR #314 by hingeowl, GPL-3.0): an asking's blocks are told
+/// clean ([`PUBLISHED`]) with neither the guards' lock nor the blocks'
+/// claims. Each bit is set, then the block is looked at again and the bit
+/// taken back if it is no longer clean or held, or bytes were put beside it.
+/// Safe because whatever opens a block (or puts bytes beside it) first takes
+/// it out of [`CLEAN`] / [`HELD`] (or sets [`BESIDE`]) and clears its
+/// [`PUBLISHED`] bit after that: a set that comes after the clear sees the
+/// block gone on the second look, one that comes before is cleared.
+fn fast_publish() -> bool {
+    #[cfg(feature = "diagnostics")]
+    if let Some(on) = crate::ab::pick("VICTORY_FAST_PUBLISH") {
+        return on;
+    }
+    #[cfg(test)]
+    if let Some(on) = FAST_PUBLISH_IN_TEST.get() {
+        return on;
+    }
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("VICTORY_FAST_PUBLISH").is_ok_and(|v| v.trim() == "1"))
+}
+
+#[cfg(test)]
+thread_local! {
+    /// A test's choice for [`fast_publish`], for its thread only.
+    static FAST_PUBLISH_IN_TEST: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+}
+
 /// An asking made blocks of `pages` clean and noted them in the journal.
 fn publish_iter(pages: impl IntoIterator<Item = usize>) {
+    if fast_publish() {
+        let told = |page: usize| (CLEAN.contains(page) || HELD.contains(page)) && !BESIDE.any(page, page + 1);
+        for page in pages {
+            if told(page) {
+                PUBLISHED.set(page);
+                if !told(page) {
+                    PUBLISHED.clear(page);
+                }
+            }
+        }
+        return;
+    }
     if port_guard() {
         // A block's claim while its bit is set: a fault opening it meanwhile
         // clears the bit after this sets it, never before.
@@ -2648,13 +2695,13 @@ thread_local! {
 struct Guards {
     /// Blocks we made read-only.
     protected: Blocks,
-    /// Of those, the ones not written since a copy took them.
-    clean: Blocks,
+    /// Of those, the ones not written since a copy took them ([`CLEAN`]).
+    clean: &'static Blocks,
     /// Blocks already copied as zeros. While they remain wholly uncommitted,
     /// the copy can skip hundreds of MB of failing kernel reads per world frame.
     absent: Blocks,
-    /// Of those, the ones in placeholders ([`known_holes`]).
-    held: Blocks,
+    /// Of those, the ones in placeholders ([`known_holes`], [`HELD`]).
+    held: &'static Blocks,
     /// Blocks that were absent and turned out to be other memory than views
     /// when something was there again: never guarded, copied every time.
     foreign: BTreeSet<usize>,
@@ -2776,9 +2823,9 @@ impl Guards {
 /// alone otherwise and by what changes more than single blocks' states.
 static GUARDS: RwLock<Guards> = RwLock::new(Guards {
     protected: Blocks::new(),
-    clean: Blocks::new(),
+    clean: &CLEAN,
     absent: Blocks::new(),
-    held: Blocks::new(),
+    held: &HELD,
     foreign: BTreeSet::new(),
     kernel: Vec::new(),
     changing: Vec::new(),
@@ -5767,6 +5814,18 @@ mod many_askers_tests {
         writes_to_views_are_not_lost::<1>(50, 2);
     }
 
+    /// The same with the asking's blocks told clean with neither the lock nor
+    /// their claims ([`super::fast_publish`]): on every thread, then on half
+    /// of them, with port #6 and without, resting and not.
+    #[test]
+    fn no_write_to_views_is_lost_with_fast_publish() {
+        writes_to_views_are_not_lost::<1>(0, 4);
+        writes_to_views_are_not_lost::<3>(0, 4 | 1);
+        writes_to_views_are_not_lost::<3>(0, 8 | 2);
+        writes_to_views_are_not_lost::<3>(50, 4 | 1);
+        writes_to_views_are_not_lost::<1>(50, 8);
+    }
+
     /// The same with blocks that rest after a write ([`super::rest`]).
     #[test]
     fn no_write_to_resting_views_is_lost_between_askers() {
@@ -5784,8 +5843,9 @@ mod many_askers_tests {
         writes_to_views_are_not_lost::<3>(0, 0);
     }
 
-    /// `port`: 0, renderer port #6 off; 1, on in all threads; 2, on in every
-    /// other thread.
+    /// `port & 3`: 0, renderer port #6 off; 1, on in all threads; 2, on in
+    /// every other thread. `port & 4`: [`super::fast_publish`] on in all
+    /// threads; `port & 8`: in every other thread.
     fn writes_to_views_are_not_lost<const VIEWS: usize>(rest: u64, port: u8) {
         let rest = std::time::Duration::from_micros(rest);
         const PAGES: usize = 12;
@@ -5819,7 +5879,8 @@ mod many_askers_tests {
             if VIEWS > 1 {
                 s.spawn(move || {
                     super::REST_IN_TEST.set(rest);
-                    super::PORT_GUARD_IN_TEST.set(port == 1);
+                    super::PORT_GUARD_IN_TEST.set(port & 3 == 1);
+                    super::FAST_PUBLISH_IN_TEST.set(Some(port & 12 != 0));
                     let mut last = [0u64; VIEWS];
                     for round in 0..300usize {
                         let (page, asked) = (round * 5 % PAGES, round % VIEWS);
@@ -5850,7 +5911,8 @@ mod many_askers_tests {
                 let (by_bits, past, title_beside) = (&by_bits, &past, &title_beside);
                 s.spawn(move || {
                     super::REST_IN_TEST.set(rest);
-                    super::PORT_GUARD_IN_TEST.set(port == 1 || port == 2 && t % 2 == 1);
+                    super::PORT_GUARD_IN_TEST.set(port & 3 == 1 || port & 3 == 2 && t % 2 == 1);
+                    super::FAST_PUBLISH_IN_TEST.set(Some(port & 4 != 0 || port & 8 != 0 && t % 2 == 0));
                     super::HOT_IN_TEST.set(if rest.is_zero() { 0 } else { 20 });
                     let mut last = [[0u64; PAGES]; VIEWS];
                     let mut seed = t as u64 * 7919 + 1;
@@ -5933,7 +5995,7 @@ mod many_askers_tests {
             }
         });
         assert!(by_bits.into_inner() > 0, "the bits answered none");
-        if port != 0 {
+        if port & 3 != 0 {
             let after = [super::P6_FAULTS, super::P6_GUARDS].map(port6);
             assert!(after[0] > port6_before[0] && after[1] > port6_before[1], "port 6: no fault or guard under the shared lock");
         }
@@ -6118,6 +6180,32 @@ mod many_askers_tests {
         writes(at, end, true).expect("a view");
         assert!(super::published(at, end));
         super::title_memory_unmapping(at, BLOCKS * PAGE);
+    }
+
+    /// Told clean without the lock ([`super::fast_publish`]): a clean or held
+    /// block is, one with bytes put beside it or no longer clean is not.
+    #[test]
+    fn fast_publish_tells_only_clean_blocks() {
+        use super::{BESIDE, CLEAN, FAST_PUBLISH_IN_TEST, HELD, PUBLISHED, publish_iter};
+        // Blocks near 100 TiB: no other test's memory.
+        let block = (100usize << 40) / super::BLOCK;
+        let was = FAST_PUBLISH_IN_TEST.replace(Some(true));
+        CLEAN.insert(block);
+        HELD.insert(block + 1);
+        publish_iter([block, block + 1, block + 2]);
+        assert!(PUBLISHED.any(block, block + 1) && PUBLISHED.any(block + 1, block + 2));
+        assert!(!PUBLISHED.any(block + 2, block + 3), "neither clean nor held");
+        PUBLISHED.clear(block);
+        BESIDE.set(block);
+        publish_iter([block]);
+        assert!(!PUBLISHED.any(block, block + 1), "bytes beside it");
+        BESIDE.clear(block);
+        CLEAN.remove(block);
+        publish_iter([block]);
+        assert!(!PUBLISHED.any(block, block + 1), "opened");
+        HELD.remove(block + 1);
+        PUBLISHED.clear(block + 1);
+        FAST_PUBLISH_IN_TEST.set(was);
     }
 
     /// A block's bit goes with everything that makes it the title's to write,

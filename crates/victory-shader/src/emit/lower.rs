@@ -27,6 +27,11 @@ pub(super) mod intersect;
 
 mod trips;
 
+mod barrier_modes;
+
+mod rdna_wave32;
+use rdna_wave32::rdna_wave32_on;
+
 #[cfg(test)]
 mod trip_offset_tests;
 
@@ -395,6 +400,9 @@ struct Lower<'a> {
     /// loop a lane can be cut out of): the barrier there keeps its fences
     /// and does not wait for the group ([`super::group_sync`]).
     fence_only: HashSet<usize>,
+    /// The fence of each `s_barrier` with `VICTORY_NARROW_BARRIER=1`
+    /// (`barrier_modes`).
+    barrier_modes: HashMap<Site, u32>,
     /// A group barrier before every LDS access (a console wave run as two host waves).
     split_lds: bool,
     /// With `split_lds`, LDS accesses in lane branches: per IR block whether every lane runs
@@ -2051,7 +2059,16 @@ impl<'a> Lower<'a> {
             // `v_readlane`, `v_writelane`, `ds_(b)permute`, masks as numbers or lane-constant
             // masks), nor when LDS may be shared within the console wave without barriers (a
             // group over 32 threads with LDS): those still need 64-lane waves.
-            if wave == 64 && host_max_wave() == 32 && (console_lanes || one_wave && s.lds_dwords > 0) {
+            // `VICTORY_RDNA_WAVE32=1` (after Vesper): on an RDNA host too, a program whose
+            // cross-lane code stays inside 32-lane halves runs exactly in waves of 32, as on a
+            // 32-lane host; one that crosses halves keeps its 64-lane waves there.
+            let rdna_wave32 = rdna_wave32_on()
+                && host_max_wave() != 32
+                && (s.lds_dwords == 0 || group <= 32);
+            if wave == 64
+                && (host_max_wave() == 32 || rdna_wave32)
+                && (console_lanes || one_wave && s.lds_dwords > 0)
+            {
                 let crosses = insts().any(|i| {
                     let n = i.name();
                     n.starts_with("v_mbcnt")
@@ -2063,6 +2080,8 @@ impl<'a> Lower<'a> {
                     || !x.st.wide.is_empty();
                 if !crosses && (s.lds_dwords == 0 || group <= 32) {
                     wave = 32;
+                } else if host_max_wave() != 32 {
+                    // (An RDNA host: 64-lane waves as before.)
                 } else {
                     // (Groups of several console waves too: each console wave is two host
                     // waves, which exchange through their own pair of dwords.)
@@ -2255,6 +2274,7 @@ impl<'a> Lower<'a> {
             read_phis: HashSet::new(),
             stale: HashSet::new(),
             coherent: HashSet::new(),
+            barrier_modes: HashMap::new(),
             root_copy: None,
             page_there: None,
             ordered: if x.native.stage == HwStage::Ps {
@@ -2985,6 +3005,9 @@ impl<'a> Lower<'a> {
             }
         }
         self.find_coherent();
+        if barrier_modes::narrow_barrier_on() {
+            self.compute_barrier_modes();
+        }
         let order = crate::ir::reverse_postorder(&p.blocks);
         for (n, &b) in order.iter().enumerate() {
             self.rpo[b] = n;
@@ -6470,6 +6493,12 @@ impl<'a> Lower<'a> {
                 // fence when the program writes UAVs (the waits before an
                 // s_barrier make those writes visible on the console).
                 let mut mode = if self.writes_uavs { 1 | 2 | 8 } else { 1 | 8 };
+                // (`VICTORY_NARROW_BARRIER=1`: the fence this barrier's place needs.)
+                if let Some(&narrow) = self.barrier_modes.get(&(b, i)) {
+                    mode = narrow;
+                }
+                #[cfg(test)]
+                barrier_modes::SEEN.with_borrow_mut(|seen| seen.push(mode));
                 // Without the wait for the group (bit 0) where not every
                 // lane arrives, or where the switch says so.
                 let waits = match super::group_sync() {
@@ -14644,7 +14673,7 @@ mod tests {
     }
 
     /// [`lower_with`] in wave64 if `wave64`.
-    fn lower_wave(
+    pub(super) fn lower_wave(
         words: &[u32],
         layout: Vec<RootParam>,
         used: Vec<UsedResource>,

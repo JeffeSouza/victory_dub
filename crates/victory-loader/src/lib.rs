@@ -35,6 +35,10 @@ pub mod resolution;
 pub mod resolve;
 /// Byte-verified, all-or-nothing patches of the title image ([`engine`]).
 pub mod site_patch;
+/// The title's cache-flush lists submitted with the lists around them
+/// (`VICTORY_TITLE_SUBMIT_MERGE`).
+#[cfg(windows)]
+pub mod submit_merge;
 #[cfg(all(windows, feature = "diagnostics"))]
 mod profile;
 #[cfg(all(windows, feature = "diagnostics"))]

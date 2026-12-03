@@ -1142,6 +1142,12 @@ fn frame_ends() {
             crate::cores::settle();
         }
     }
+    if let Some(on) = crate::ab::pick("VICTORY_HYBRID_OFFLOAD") {
+        static WAS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        if WAS.swap(on, std::sync::atomic::Ordering::Relaxed) != on {
+            crate::cores::settle_background();
+        }
+    }
 }
 
 /// The frame a present shows, and the title's resource it shows.

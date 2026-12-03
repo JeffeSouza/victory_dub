@@ -156,6 +156,7 @@ mod texback;
 
 #[cfg(windows)]
 pub use host::{on_failure, world_entered};
+pub use cores::keep_off_the_frames_cores;
 #[cfg(windows)]
 pub use memory::prepare_inputs;
 

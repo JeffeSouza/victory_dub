@@ -290,6 +290,165 @@ fn ask(what: &str, from: u32) {
     tracing::info!(what, fast = fast.len(), of, lane_own, "the thread is kept on the fast cores (VICTORY_FAST_CORES=0: not)");
 }
 
+/// `VICTORY_HYBRID_OFFLOAD=1` (off; after Andreww2009's hybrid E-core
+/// offload for Darner, GPL-3.0): on a processor with two kinds of cores and
+/// at least four slow logical processors (an i5-12600K has four), the
+/// threads whose work is ahead of the frame or beside it (pipeline makers but
+/// the screen's, DirectStorage's workers, uploads ahead, the sweep) and the
+/// runtime's own "D3D ... Background" compile threads are asked onto the slow
+/// cores, which stood idle while those crowded the fast ones the frame's
+/// threads are kept on ([`keep_on_fast_cores`]). A/B-able by that name.
+fn hybrid_offload() -> bool {
+    #[cfg(feature = "diagnostics")]
+    if let Some(on) = crate::ab::pick("VICTORY_HYBRID_OFFLOAD") {
+        return on;
+    }
+    hybrid_offload_asked()
+}
+
+/// Whether the switch can be on at all in this run (set, or one that changes).
+fn hybrid_offload_asked() -> bool {
+    #[cfg(feature = "diagnostics")]
+    if crate::ab::bit("VICTORY_HYBRID_OFFLOAD").is_some() {
+        return true;
+    }
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("VICTORY_HYBRID_OFFLOAD").is_some_and(|v| v == "1"))
+}
+
+/// The sets slower than the fastest class, if there are at least four (a
+/// smaller cluster would starve what is put on it).
+fn slow_of(sets: &[(u32, u8, u8)]) -> Vec<u32> {
+    let best = sets.iter().map(|c| c.1).max().unwrap_or(0);
+    let slow: Vec<u32> = sets.iter().filter(|c| c.1 < best).map(|c| c.0).collect();
+    if slow.len() < 4 { Vec::new() } else { slow }
+}
+
+fn slow_sets() -> &'static [u32] {
+    static SLOW: std::sync::OnceLock<Vec<u32>> = std::sync::OnceLock::new();
+    SLOW.get_or_init(|| slow_of(cached_cpu_sets()))
+}
+
+/// Threads that asked to be off the frame's cores: a handle of each.
+static BACKGROUND: std::sync::Mutex<Vec<usize>> = std::sync::Mutex::new(Vec::new());
+
+/// Asks the system to run the calling thread, whose work is ahead of the
+/// frame's or beside it, on the slow cores ([`hybrid_offload`]); nothing
+/// where the switch is off or the processor has one kind of core.
+pub fn keep_off_the_frames_cores(what: &str) {
+    use windows_sys::Win32::System::Threading::{GetCurrentThreadId, OpenThread, THREAD_SET_LIMITED_INFORMATION};
+    if !hybrid_offload_asked() || slow_sets().is_empty() {
+        return;
+    }
+    // SAFETY: our own thread; the handle stays open.
+    let thread = unsafe { OpenThread(THREAD_SET_LIMITED_INFORMATION, 0, GetCurrentThreadId()) };
+    if thread.is_null() {
+        tracing::warn!(what, error = %std::io::Error::last_os_error(), "the thread could not be kept off the frame's cores");
+        return;
+    }
+    let first = {
+        let mut all = BACKGROUND.lock().unwrap_or_else(|e| e.into_inner());
+        all.push(thread as usize);
+        all.len() == 1
+    };
+    select_background(thread as usize, hybrid_offload());
+    if first {
+        start_runtime_compile_watch();
+        tracing::info!(
+            slow = slow_sets().len(),
+            of = cached_cpu_sets().len(),
+            "background threads and the runtime's background compiles go to the slow cores (VICTORY_HYBRID_OFFLOAD)"
+        );
+    }
+}
+
+/// Puts a background thread on the slow cores (`on`), or lets it go anywhere.
+fn select_background(thread: usize, on: bool) {
+    use windows_sys::Win32::System::Threading::SetThreadSelectedCpuSets;
+    let slow = slow_sets();
+    let (list, n) = if on { (slow.as_ptr(), slow.len() as u32) } else { (std::ptr::null(), 0) };
+    // SAFETY: a handle kept open (or just opened), and the system's own set
+    // ids (none: the selection is cleared).
+    unsafe { SetThreadSelectedCpuSets(thread as _, list, n) };
+}
+
+/// The background threads as [`hybrid_offload`] says now (it changes in an
+/// A/B run), the runtime's compile threads included.
+#[cfg(feature = "diagnostics")]
+pub(crate) fn settle_background() {
+    let on = hybrid_offload();
+    for &thread in BACKGROUND.lock().unwrap_or_else(|e| e.into_inner()).iter() {
+        select_background(thread, on);
+    }
+    runtime_compiles(on);
+}
+
+/// Every 2 s, the runtime's background compile threads (shaders compiled
+/// again for minutes after pipelines are made or loaded) are put where
+/// [`hybrid_offload`] says: they are threads of the process, made by the
+/// driver, that ask for nothing.
+fn start_runtime_compile_watch() {
+    let spawned = std::thread::Builder::new().name("victory-cores".to_owned()).spawn(|| {
+        keep_off_the_frames_cores("victory-cores");
+        loop {
+            runtime_compiles(hybrid_offload());
+            std::thread::sleep(std::time::Duration::from_secs(2));
+        }
+    });
+    if let Err(error) = spawned {
+        tracing::warn!(%error, "the runtime's background compiles stay where the system puts them");
+    }
+}
+
+fn runtime_compiles(on: bool) {
+    use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE, LocalFree};
+    use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, TH32CS_SNAPTHREAD, THREADENTRY32, Thread32First, Thread32Next,
+    };
+    use windows_sys::Win32::System::Threading::{
+        GetCurrentProcessId, GetThreadDescription, OpenThread, THREAD_QUERY_LIMITED_INFORMATION,
+        THREAD_SET_LIMITED_INFORMATION,
+    };
+    static MOVED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let mut moved = 0usize;
+    // SAFETY: a snapshot of our own, walked with a sized entry; the handles
+    // opened here are closed and the names freed as the system asks.
+    unsafe {
+        let own = GetCurrentProcessId();
+        let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
+        if snapshot == INVALID_HANDLE_VALUE {
+            return;
+        }
+        let mut entry = THREADENTRY32 { dwSize: size_of::<THREADENTRY32>() as u32, ..std::mem::zeroed() };
+        let mut more = Thread32First(snapshot, &mut entry) != 0;
+        while more {
+            let thread = if entry.th32OwnerProcessID == own {
+                OpenThread(THREAD_QUERY_LIMITED_INFORMATION | THREAD_SET_LIMITED_INFORMATION, 0, entry.th32ThreadID)
+            } else {
+                std::ptr::null_mut()
+            };
+            if !thread.is_null() {
+                let mut name = std::ptr::null_mut();
+                if GetThreadDescription(thread, &mut name) >= 0 && !name.is_null() {
+                    let len = (0..).take_while(|&i| *name.add(i) != 0).count();
+                    let text = String::from_utf16_lossy(std::slice::from_raw_parts(name, len));
+                    LocalFree(name.cast());
+                    if text.starts_with("D3D") && text.to_lowercase().contains("background") {
+                        select_background(thread as usize, on);
+                        moved += 1;
+                    }
+                }
+                CloseHandle(thread);
+            }
+            more = Thread32Next(snapshot, &mut entry) != 0;
+        }
+        CloseHandle(snapshot);
+    }
+    if on && moved > MOVED.swap(moved, std::sync::atomic::Ordering::Relaxed) {
+        tracing::info!(threads = moved, "the runtime's background compiles run on the slow cores (VICTORY_HYBRID_OFFLOAD)");
+    }
+}
+
 /// Whether the threads the submitting thread waits for run at its priority
 /// (`VICTORY_HELPER_PRIORITY`, on unless `0`): above normal, ahead of the
 /// title's threads and list translators. On 6-core CPUs (like Ryzen 5 5600),
@@ -373,6 +532,22 @@ mod tests {
         // A larger cache of under eight sets: nothing.
         let few: Vec<(u32, u32)> = (0..32).map(|i| (256 + i, if i < 4 { 64 * MB } else { 32 * MB })).collect();
         assert!(fast_by_cache(&sets, &few).is_empty());
+    }
+
+    #[test]
+    fn the_slow_cores_take_background_work_only_if_there_are_four() {
+        // i5-12600K: six fast cores (two sets each) and four slow ones.
+        let sets: Vec<(u32, u8, u8)> =
+            (0..12).map(|n| (n, 1, n as u8 / 2)).chain((12..16).map(|n| (n, 0, n as u8))).collect();
+        assert_eq!(slow_of(&sets), (12..16).collect::<Vec<_>>());
+        // Two slow ones: too few.
+        assert!(slow_of(&sets[..14]).is_empty());
+        // One kind of core: none.
+        assert!(slow_of(&alike(16)).is_empty());
+        assert!(slow_of(&[]).is_empty());
+        // Off (the default): a background thread asks for nothing.
+        std::thread::spawn(|| keep_off_the_frames_cores("test")).join().unwrap();
+        assert!(BACKGROUND.lock().unwrap().is_empty());
     }
 
     #[test]

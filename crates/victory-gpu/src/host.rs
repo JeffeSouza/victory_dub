@@ -830,6 +830,7 @@ fn schedule_sweep_async() {
                 };
                 // SAFETY: sets only this background worker's priority.
                 unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL) };
+                crate::cores::keep_off_the_frames_cores("victory-sweep");
                 let Some((lock, cv)) = WAKE.get() else {
                     return;
                 };
@@ -1141,6 +1142,7 @@ fn bury(finished: u64) {
                 };
                 // SAFETY: sets only this background worker's priority.
                 unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL) };
+                crate::cores::keep_off_the_frames_cores("victory-bury");
                 let Some((lock, cv)) = WAKE.get() else {
                     return;
                 };

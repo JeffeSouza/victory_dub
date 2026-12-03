@@ -223,13 +223,27 @@ impl Blob {
         if next.exists() && std::fs::rename(&next, &path).is_err() {
             tracing::warn!("the host pipeline library saved last could not take the old one's place");
         }
+        // AMD's driver (amdxc64) reads a little past the end of the library it
+        // is given: a file of exactly whole pages, mapped, ends at an unmapped
+        // page and crashes on load (0xC0000005). Such a file is read into a
+        // buffer with zeroed room after its end (from jaxe).
+        let whole_pages = std::fs::metadata(&path).is_ok_and(|m| m.len() % 4096 == 0);
         if mapped()
+            && !whole_pages
             && let Some(file) = Mapped::open(&path)
         {
             return Blob::Mapped(file);
         }
         match std::fs::read(&path) {
-            Ok(bytes) if !bytes.is_empty() => Blob::Held(bytes),
+            Ok(mut bytes) if !bytes.is_empty() => {
+                // 4 KiB of slack covers the overread seen; the slice handed to
+                // D3D12 keeps the file's own length.
+                let len = bytes.len();
+                bytes.reserve_exact(4096);
+                bytes.spare_capacity_mut()[..4096].fill(std::mem::MaybeUninit::new(0));
+                debug_assert_eq!(bytes.len(), len);
+                Blob::Held(bytes)
+            }
             _ => Blob::None,
         }
     }

@@ -68,6 +68,8 @@ Em relação ao victory-amd, organizado pelas "waves" de mudança (cada uma é u
 - `VICTORY_MAP_ONCE=1` (do Foxhound / VIctory-NVIDIA): os mapeamentos de páginas anotam o que mudou para a fila de texturas de uma vez, no fim da chamada, em vez de pegar a trava a cada trecho.
 - `VICTORY_ROOT_WINDOW_SPAN=1` (do [Vilocity](https://codeberg.org/Voidopcode/Vilocity)): corrige a lataria dos carros batidos, que lia zeros quando os dados cruzavam o limite de 4 MiB da cópia.
 - `VICTORY_GUARD_REST=500` e `VICTORY_PIPELINE_WAIT_MS=100` (valores do Vilocity): a pausa de um bloco recém-escrito cai de 3 para 0,5 ms e a espera por pipeline novo cai de 500 para 100 ms por frame.
+- `VICTORY_TAKE_BLOCKS=1` (do [VIctory-Hydra](https://github.com/ToLIManl/VIctory-Hydra)): antes de mandar para a placa um trecho que o jogo escreveu, compara cada página de 4 KiB com a cópia do CPU e só envia as que mudaram. Na RX 6600, o tempo de GPU por frame caiu 4–7 ms em todas as faixas de draws (na cidade pesada, de 57 para 53 ms) e os frames acima de 100 ms caíram de 132 para 82.
+- `VICTORY_TITLE_SUBMIT_MERGE=1` (do VIctory-Hydra / ReVIctory): muda o código do jogo só na memória, para a lista de limpeza de cache ir na mesma chamada das listas vizinhas (uma chamada em vez de três). Confere os bytes antes e não mexe em outro build do jogo.
 - Na RX 6600, com os cinco ligados juntos: nas áreas médias o tempo de frame caiu 5–8 ms na mediana e 10–20 ms no p95 (o jogo fica mais liso). Na área pesada da cidade o FPS quase não muda, porque ali o limite é a GPU. Todos são desligados por padrão.
 
 ## Onde está o desempenho
@@ -92,6 +94,8 @@ Para ligar se quiser:
 | `VICTORY_ROOT_WINDOW_SPAN=1` | Corrige a lataria de carros batidos |
 | `VICTORY_GUARD_REST=500` | Pausa de 0,5 ms (em vez de 3) para blocos recém-escritos |
 | `VICTORY_PIPELINE_WAIT_MS=100` | Espera de no máximo 100 ms por frame por pipelines novos (em vez de 500) |
+| `VICTORY_TAKE_BLOCKS=1` | Só envia à placa as páginas de 4 KiB que mudaram (menos tempo de GPU) |
+| `VICTORY_TITLE_SUBMIT_MERGE=1` | Junta a lista de limpeza de cache às chamadas de envio vizinhas |
 | `VICTORY_RAYMISS_SKIP=1` | Pula o passe de raios perdidos dos reflexos com RT desligado (mais rápido, mas deixa manchas escuras na água) |
 | `VICTORY_SCOPED_BARRIERS=1` | Barreiras por recurso (a opção do launcher). Faz a névoa piscar olhando para o sol |
 
@@ -139,6 +143,7 @@ Saem `target\release\victory.exe` e `launcher\target\release\victory-launcher.ex
 - [RAZDA4A-XEN](https://github.com/crossducking/RAZDA4A-XEN), Foxhound, Leila, VIctory-AMD-4K, VIctory-Near e VIctory-NVIDIA, de onde vieram vários ports.
 - [Darner](https://codeberg.org/TrustNo1-Coder/Darner), de onde vieram o `VICTORY_HEAP_TWIN` e o `VICTORY_TITLE_PRIORITY_MAX`.
 - [Vilocity](https://codeberg.org/Voidopcode/Vilocity), de onde veio o `VICTORY_ROOT_WINDOW_SPAN`.
+- [VIctory-Hydra](https://github.com/ToLIManl/VIctory-Hydra) e ReVIctory, de onde vieram o `VICTORY_TAKE_BLOCKS` e o `VICTORY_TITLE_SUBMIT_MERGE`.
 
 ## Licença
 

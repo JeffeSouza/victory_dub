@@ -4138,6 +4138,11 @@ pub fn title_memory_unmapping(at: usize, len: usize) {
 pub fn title_memory_freed(at: usize, len: usize) {
     bump_remap_epoch();
     crate::host::card_steps::invalidate_mapped_range(at, len);
+    // (With no length, the allocation's end found before it goes: read-only
+    // GPU intervals of neighbouring allocations were merged when noted.)
+    if crate::gpu_ro::gpu_readonly_noted() {
+        crate::gpu_ro::gpu_readonly_freed(at, if len == 0 { allocation_end(at, at) - at } else { len });
+    }
     if len != 0 {
         forget_views(at / BLOCK, at.saturating_add(len).div_ceil(BLOCK));
     } else if VIEWS.any(at / BLOCK, at / BLOCK + 1) {

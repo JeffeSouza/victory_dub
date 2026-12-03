@@ -757,7 +757,7 @@ impl Memory {
                 && !self.pages.contains_key(&page)
             {
                 self.copies[k].refresh(list, at, n);
-                self.copies[k].gpu_writes(list, at, n);
+                self.copies[k].shader_writes(list, at, n);
                 crate::draw::note_write(at, n);
                 self.stats.back += 1;
             }

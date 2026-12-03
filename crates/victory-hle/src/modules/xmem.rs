@@ -71,6 +71,31 @@ const PAGES_64K: u32 = PAGES_2M | PAGES_64K_BIT;
 /// adds GPU access bits (0x800-0x40000). Write-combining and uncached are
 /// dropped too: our GPU side reads this memory through the CPU.
 const HOST_PROTECTION: u32 = 0x1ff;
+/// The console's GPU protections (as in `winnt.h`) that let shaders read
+/// pages but not write them, and those that let them write. (Not
+/// `PAGE_GRAPHICS_NOACCESS`, 0x800: placeholder reservations carry it before
+/// their parts are replaced.)
+const PAGE_GRAPHICS_RO: u32 = 0x1000 | 0x4000 | 0x8000;
+const PAGE_GRAPHICS_RW: u32 = 0x2000 | 0x1_0000;
+
+/// Tells the GPU side the GPU protection the title asked `[at, at + size)`
+/// to have (`VICTORY_GPU_RO_SKIP`, after Foxhound a22f620): shaders cannot
+/// write read-only pages, so what they are declared to write leaves them
+/// out. `fresh`: a new reservation, so what was noted of its addresses
+/// before is gone.
+fn note_gpu_protection(at: usize, size: usize, asked: u32, fresh: bool) {
+    if at == 0 || size == 0 || !victory_gpu::gpu_readonly_noted() {
+        return;
+    }
+    if asked & PAGE_GRAPHICS_RO != 0 && asked & PAGE_GRAPHICS_RW == 0 {
+        if fresh {
+            victory_gpu::title_memory_gpu_writable(at, size);
+        }
+        victory_gpu::title_memory_gpu_readonly(at, size);
+    } else if fresh || asked & PAGE_GRAPHICS_RW != 0 {
+        victory_gpu::title_memory_gpu_writable(at, size);
+    }
+}
 /// XMem flags of memory both processors reach: all of ours.
 const GRAPHICS: u64 = 3;
 /// XMem flag bit of 32-bit graphics memory.
@@ -218,11 +243,13 @@ pub extern "system" fn XMemVirtualAlloc(
         && let Some(at) = private_heap(size)
     {
         note_protection(protect, kind, flags, at, size);
+        note_gpu_protection(at, size, protect, true);
         return at as *mut c_void;
     }
     // One of its parts made: already there.
     if !base.is_null() && kind & MEM_REPLACE_PLACEHOLDER != 0 && in_private_heap(base as usize, size) {
         victory_gpu::title_memory_protection(base as usize, size, protect);
+        note_gpu_protection(base as usize, size, protect, false);
         return base;
     }
     let (lowest, highest) = address_range(flags);
@@ -248,7 +275,10 @@ pub extern "system" fn XMemVirtualAlloc(
     let placeholder = kind & PAGES_64K == PAGES_64K && kind & MEM_COMMIT == 0;
     if placeholder {
         if kind & MEM_REPLACE_PLACEHOLDER != 0 {
-            // Part of a placeholder the title split: it stays one.
+            // Part of a placeholder the title split: it stays one. Its GPU
+            // protection is noted all the same: the parts of one reservation
+            // may differ in it.
+            note_gpu_protection(base as usize, size, asked, false);
             return base;
         }
         protect = PAGE_NOACCESS;
@@ -327,6 +357,7 @@ pub extern "system" fn XMemVirtualAlloc(
         LOW_RESERVATIONS.lock().unwrap_or_else(|e| e.into_inner()).push((at as usize, size));
     }
     note_protection(asked, kind, flags, at as usize, size);
+    note_gpu_protection(at as usize, size, asked, constrained);
     at
 }
 

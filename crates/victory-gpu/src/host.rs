@@ -5260,6 +5260,7 @@ mod fetchguard;
 pub(crate) mod indirects;
 mod panel;
 mod place;
+mod ro_guard;
 pub(crate) mod rec;
 mod send;
 mod upq;
@@ -6648,6 +6649,7 @@ impl Host {
             let mut seen = std::collections::HashSet::new();
             for &(plan, behind) in plans {
                 plan.picked_found(differs);
+                plan.gpu_readonly_found(differs);
                 let flags: Vec<(usize, u32, bool)> = plan
                     .ranges
                     .iter()
@@ -7087,6 +7089,7 @@ impl Host {
         let mut pieces: Vec<(usize, usize, usize, u64)> = Vec::new();
         let mut total = 0u64;
         plan.picked_found(differs);
+        plan.gpu_readonly_found(differs);
         for (i, r) in plan.ranges.iter().enumerate().filter(|(_, r)| !r.picked) {
             for p in 0..r.span.pieces {
                 if r.compared && !torn::flagged(differs[(r.at + p) as usize]) {
@@ -12203,6 +12206,7 @@ impl Meter {
             late_line(frames);
             crate::queue::behind_line(frames);
             card_clock_line(frames, ms);
+            ro_guard::report(frames);
             upq::line(frames);
             rec::line(frames);
             spans::line(frames);

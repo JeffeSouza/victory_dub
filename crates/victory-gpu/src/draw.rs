@@ -2624,7 +2624,7 @@ impl State {
             if writes {
                 #[cfg(feature = "diagnostics")]
                 crate::host::wide_write(a, len, pipeline_id);
-                s.gpu_writes(list, a, len);
+                s.shader_writes(list, a, len);
                 note_write(a, len);
                 crate::port_cbv::mark_gpu_written(s.id());
                 GPU_WRITE_GEN.set(GPU_WRITE_GEN.get().wrapping_add(1));
@@ -5956,7 +5956,7 @@ fn readable(list: &HostList, kind: ResourceType, view: &View) {
             if STORES.get() || !write_skip() {
                 #[cfg(feature = "diagnostics")]
                 crate::host::wide_write(address, len, 0);
-                shadow.gpu_writes(list, address, len);
+                shadow.shader_writes(list, address, len);
                 note_write(address, len);
                 crate::port_cbv::mark_gpu_written(shadow.id());
                 GPU_WRITE_GEN.set(GPU_WRITE_GEN.get().wrapping_add(1));

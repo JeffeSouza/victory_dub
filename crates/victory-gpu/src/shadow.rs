@@ -4214,6 +4214,32 @@ impl Shadow {
         list.defer_gpu_write(self, address as usize, len as usize);
     }
 
+    /// Shaders of `list` may write `[address, address + len)` of the copy
+    /// through an unordered-access view: [`Shadow::gpu_writes`] for the parts
+    /// whose GPU protection lets shaders write, with `VICTORY_GPU_RO_SKIP=1`
+    /// (`crate::gpu_ro`). Without it, and for ranges that miss read-only
+    /// memory, the whole range as before. (Copies the host records itself go
+    /// to `gpu_writes` directly; so do copies in place, which keep nothing to
+    /// compare.)
+    pub(crate) fn shader_writes(self: &Arc<Self>, list: &HostList, address: u64, len: u64) {
+        if !crate::gpu_ro::gpu_ro_skip_now() || self.place.is_some() {
+            return self.gpu_writes(list, address, len);
+        }
+        let len = len.min(self.left(address));
+        let Some(parts) = crate::gpu_ro::gpu_writable_parts(address, len) else {
+            return self.gpu_writes(list, address, len);
+        };
+        // `VICTORY_GPU_RO_GUARD`: one such range in 64 whole, for the compare.
+        if crate::gpu_ro::guard_keeps_whole() {
+            return self.gpu_writes(list, address, len);
+        }
+        let kept: u64 = parts.iter().map(|&(a, b)| b - a).sum();
+        crate::gpu_ro::GPU_RO_LEFT.fetch_add(len - kept, Ordering::Relaxed);
+        for (a, b) in parts {
+            self.gpu_writes(list, a, b - a);
+        }
+    }
+
     /// At submission, after the range's refresh: a submitted list's shaders
     /// write this range. Its bytes are kept to tell later what the GPU wrote:
     /// one snapshot per copy and submission, each byte taken once, when the

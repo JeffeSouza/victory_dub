@@ -133,6 +133,8 @@ mod memory;
 #[cfg(windows)]
 mod shadow;
 #[cfg(windows)]
+mod gpu_ro;
+#[cfg(windows)]
 mod tiles;
 pub mod signature;
 mod switch;
@@ -177,6 +179,8 @@ pub fn frames_begun() -> u64 {
 #[cfg(windows)]
 pub use inplace::{title_memory_freeing, title_memory_section, title_memory_section_gone, title_memory_view};
 pub use wc::title_memory_protection;
+#[cfg(windows)]
+pub use gpu_ro::{gpu_readonly_noted, title_memory_gpu_readonly, title_memory_gpu_writable};
 #[cfg(windows)]
 pub use watch::{
     kernel_writing, title_memory_allocated, title_memory_freed, title_memory_reading, title_memory_remapped,

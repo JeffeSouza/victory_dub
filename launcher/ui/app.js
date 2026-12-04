@@ -36,7 +36,7 @@
   const S = {
     dict: {}, lang: 'pt',
     catalog: { flags: [], base: [], categories: [] },
-    hardware: null, settings: null, recommended: null, paths: null, tier: null,
+    hardware: null, settings: null, recommended: null, cardTier: 'small', recommendedMeasured: true, paths: null, tier: null,
     telemetry: null, hkids: { stale_count: 0 }, gameRunning: false, prepRunning: false,
     view: 'play', flagCat: 'all', flagStatus: 'all', search: '',
   };
@@ -172,13 +172,20 @@
     return Object.keys(rec).every((k) => skip.has(k) || JSON.stringify(rec[k]) === JSON.stringify(S.settings[k]));
   }
 
+  function recommendedBasis() {
+    const gb = S.hardware ? S.hardware.vram_gb : 0;
+    return S.recommendedMeasured ? t('play.basis.measured') : t('play.basis.estimated', { gb });
+  }
+
   function renderPlay() {
     const p = S.paths || {};
     const ready = p.gameExeFound && (p.customExeExists || p.stockExeExists);
     const status = $('#play-status');
     status.className = 'kicker ' + (S.gameRunning ? 'info' : ready ? 'ok' : 'warn');
     status.textContent = S.gameRunning ? t('play.running') : ready ? t('play.ready') : t('play.notReady');
-    $('#play-profile').textContent = isRecommended() ? t('play.profileRecommended') : t('play.profileCustom');
+    $('#play-profile').textContent = isRecommended()
+      ? `${t('play.profileRecommended')} (${recommendedBasis()})`
+      : t('play.profileCustom');
 
     const exeOk = p.customExeExists || p.stockExeExists;
     const cacheOk = p.cacheFiles > 0;
@@ -606,6 +613,7 @@
       const st = await invoke('get_state');
       Object.assign(S, {
         catalog: st.catalog, hardware: st.hardware, settings: st.settings, recommended: st.recommended,
+        cardTier: st.cardTier, recommendedMeasured: st.recommendedMeasured,
         paths: st.paths, tier: st.tier, telemetry: st.telemetry, hkids: st.hkids,
         gameRunning: st.gameRunning, prepRunning: st.prepRunning,
       });

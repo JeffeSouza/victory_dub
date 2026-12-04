@@ -19,7 +19,7 @@
     "play.notReady": "Falta configurar",
     "play.running": "Jogo aberto",
     "play.profile": "Perfil",
-    "play.profileRecommended": "Recomendado para 8 GB",
+    "play.profileRecommended": "Recomendado para este PC",
     "play.profileCustom": "Personalizado",
     "play.check.game": "Pasta do jogo encontrada",
     "play.check.gameMissing": "Pasta do jogo não encontrada",
@@ -53,7 +53,7 @@
     "play.hkidsClean": "HKIDs AMD limpos",
     "play.hkidsStale": "HKIDs AMD antigos: {n}",
     "gfx.title": "Gráficos",
-    "gfx.subtitle": "Cada ajuste mostra o impacto esperado. O padrão é o perfil recomendado para placas de 8 GB.",
+    "gfx.subtitle": "Cada ajuste mostra o impacto esperado. \"Restaurar recomendado\" escolhe pelo seu PC: em placas de até 10 GB, os valores medidos na RX 6600; nas maiores, uma estimativa pela VRAM.",
     "gfx.restore": "Restaurar recomendado",
     "gfx.saved": "Salvo no victory.ini",
     "gfx.screen": "Tela",
@@ -200,7 +200,7 @@
     "env.copied": "Env copiado.",
     "prep.title": "Aquecendo shaders",
     "toast.saved": "Configuração salva.",
-    "toast.restored": "Perfil recomendado aplicado.",
+    "toast.restored": "Perfil recomendado para este PC aplicado.",
     "toast.hkids": "HKIDs limpos: {n}",
     "unit.min": "min",
     "unit.s": "s",
@@ -210,7 +210,9 @@
     "gfx.prompts.help": "Teclas do PC desenhadas no lugar dos botões do controle.",
     "gfx.skipIntro": "Pular vídeos de abertura",
     "opt.pcKeys": "Teclas do PC",
-    "opt.xbox": "Controle Xbox"
+    "opt.xbox": "Controle Xbox",
+    "play.basis.measured": "medido em placa de 8 GB",
+    "play.basis.estimated": "estimado para {gb} GB"
   },
   "en": {
     "app.tagline": "launcher",
@@ -232,7 +234,7 @@
     "play.notReady": "Setup needed",
     "play.running": "Game running",
     "play.profile": "Profile",
-    "play.profileRecommended": "Recommended for 8 GB",
+    "play.profileRecommended": "Recommended for this PC",
     "play.profileCustom": "Custom",
     "play.check.game": "Game folder found",
     "play.check.gameMissing": "Game folder not found",
@@ -266,7 +268,7 @@
     "play.hkidsClean": "AMD HKIDs clean",
     "play.hkidsStale": "Stale AMD HKIDs: {n}",
     "gfx.title": "Graphics",
-    "gfx.subtitle": "Each setting shows its expected impact. The default is the recommended profile for 8 GB cards.",
+    "gfx.subtitle": "Each setting shows its expected impact. \"Restore recommended\" picks for your PC: on cards up to 10 GB, the values measured on the RX 6600; on larger ones, an estimate from VRAM.",
     "gfx.restore": "Restore recommended",
     "gfx.saved": "Saved to victory.ini",
     "gfx.screen": "Screen",
@@ -413,7 +415,7 @@
     "env.copied": "Env copied.",
     "prep.title": "Warming shaders",
     "toast.saved": "Settings saved.",
-    "toast.restored": "Recommended profile applied.",
+    "toast.restored": "Profile recommended for this PC applied.",
     "toast.hkids": "HKIDs cleaned: {n}",
     "unit.min": "min",
     "unit.s": "s",
@@ -423,6 +425,8 @@
     "gfx.prompts.help": "PC keys drawn in place of the gamepad buttons.",
     "gfx.skipIntro": "Skip intro videos",
     "opt.pcKeys": "PC keys",
-    "opt.xbox": "Xbox gamepad"
+    "opt.xbox": "Xbox gamepad",
+    "play.basis.measured": "measured on an 8 GB card",
+    "play.basis.estimated": "estimated for {gb} GB"
   }
 }

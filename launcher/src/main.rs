@@ -7,7 +7,7 @@ mod runner;
 mod telemetry;
 
 use config::{
-    LauncherSettings, build_tier_plan, catalog, detect_runtime_root, inspect_paths, load_settings,
+    CardTier, LauncherSettings, build_tier_plan, catalog, detect_runtime_root, inspect_paths, load_settings,
     recommended_preset, save_settings,
 };
 use lang::tr;
@@ -80,7 +80,11 @@ fn main() {
     let hw = detect_hardware();
     // Auto-clean stale AMD HKIDs on launcher startup so Snipping Tool never freezes
     let _ = clean_stale_amd_hkids(false);
-    let settings = load_settings(&runtime_root);
+    let mut settings = load_settings(&runtime_root);
+    // First run: start from the profile recommended for this PC.
+    if !runtime_root.join("victory.ini").exists() {
+        settings = recommended_preset(&settings, &hw);
+    }
 
     let state = Arc::new(AppState {
         runtime_root,
@@ -283,7 +287,9 @@ fn dispatch_ipc_command(
             Ok(json!({
                 "hardware": state.hw,
                 "catalog": catalog(),
-                "recommended": recommended_preset(&s),
+                "recommended": recommended_preset(&s, &state.hw),
+                "cardTier": CardTier::of(&state.hw),
+                "recommendedMeasured": CardTier::of(&state.hw).measured(),
                 "settings": s,
                 "paths": paths,
                 "tier": tier,
@@ -307,7 +313,7 @@ fn dispatch_ipc_command(
         }
         "apply_recommended" => {
             let cur = state.settings.lock().unwrap().clone();
-            let rec = recommended_preset(&cur);
+            let rec = recommended_preset(&cur, &state.hw);
             save_settings(&state.runtime_root, &rec)?;
             *state.settings.lock().unwrap() = rec.clone();
             let paths = inspect_paths(&state.runtime_root, &rec);

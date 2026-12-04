@@ -27,6 +27,8 @@ Placas NVIDIA e Intel não são o alvo deste fork.
 
 O launcher tem quatro telas: **Jogar** (verificações, botão de jogar e a última sessão medida por faixa de draws), **Gráficos**, **Flags** e **Ferramentas** (cache de shaders, saves, HKIDs da AMD, sessões recentes). Fala português e inglês (seletor PT/EN na barra de título; o padrão segue o idioma do Windows).
 
+O perfil recomendado (**Gráficos › Restaurar recomendado**, e o da primeira abertura) depende do PC: em placas de até 10 GB são os valores medidos na RX 6600; em placas maiores, qualidade e resolução ficam em Auto, com sombras mais nítidas, o que é uma estimativa, não uma medição. Em RDNA3 e RDNA4 o upscaler vira FSR 4.
+
 As configurações ficam no `victory.ini`, ao lado do launcher. Os logs de cada sessão ficam em `logs\` (`run-*.log`, `frames-*.csv` e `settings-*.txt`): anexe os três ao relatar um problema.
 
 ## O que este fork mudou

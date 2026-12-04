@@ -420,15 +420,66 @@ fn render_ini(s: &LauncherSettings) -> String {
     lines.join("\r\n") + "\r\n"
 }
 
-/// The recommended profile for an 8 GB card: the defaults, keeping the game
-/// folder and the language.
-pub fn recommended_preset(current: &LauncherSettings) -> LauncherSettings {
-    LauncherSettings {
+/// Which card class the recommended profile was picked for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum CardTier {
+    /// Up to 10 GB (or VRAM unknown): the profile measured on the RX 6600.
+    Small,
+    /// 11–15 GB: estimated, not measured.
+    Medium,
+    /// 16 GB and up: estimated, not measured.
+    Large,
+}
+
+impl CardTier {
+    pub fn of(hw: &HardwareInfo) -> Self {
+        match hw.vram_gb {
+            0..=10 => Self::Small,
+            11..=15 => Self::Medium,
+            _ => Self::Large,
+        }
+    }
+    /// Only the small-card profile comes from measurements.
+    pub fn measured(self) -> bool {
+        self == Self::Small
+    }
+}
+
+/// The recommended profile for this PC, keeping the game folder, the
+/// language and Extra. Cards up to 10 GB get the profile measured on the
+/// RX 6600; larger ones let VRAM pick texture quality and resolution
+/// ("Auto"), with sharper shadows and lighter near culling: an estimate.
+/// The upscaler follows the card's generation (FSR 4 on RDNA3/4). RAM and
+/// core counts are handled when the plan is built.
+pub fn recommended_preset(current: &LauncherSettings, hw: &HardwareInfo) -> LauncherSettings {
+    let mut s = LauncherSettings {
         game_dir: current.game_dir.clone(),
         language: current.language.clone(),
         extra: current.extra.clone(),
         ..LauncherSettings::default()
+    };
+    let newest = matches!(hw.gpu_gen.as_str(), "RDNA4" | "RDNA3");
+    if newest {
+        s.upscaler = "FSR 4".into();
     }
+    match CardTier::of(hw) {
+        CardTier::Small => {}
+        CardTier::Medium => {
+            s.quality = "Auto".into();
+            s.resolution = "Auto".into();
+            s.shadows = "1536px (med)".into();
+            s.near_mode = "Smart".into();
+        }
+        CardTier::Large => {
+            s.quality = "Auto".into();
+            s.resolution = "Auto".into();
+            s.shadows = "2048px".into();
+            s.near_mode = "Smart".into();
+            s.upscale_quality = "Quality".into();
+        }
+    }
+    s
 }
 
 pub fn inspect_paths(root: &Path, s: &LauncherSettings) -> PathsInfo {
@@ -962,6 +1013,47 @@ mod tests {
         assert!(new.is_on("heap_twin"));
         assert!(!new.is_on("bvh_skip"), "Switches= wins over the old keys");
         assert!(!new.is_on("take_blocks"));
+    }
+
+    fn card(vram_gb: u64, gpu_gen: &str) -> HardwareInfo {
+        HardwareInfo {
+            cpu: String::new(),
+            threads: 16,
+            gpu: String::new(),
+            gpu_gen: gpu_gen.into(),
+            vram_gb,
+            ram_gb: 32,
+            os_name: String::new(),
+            os_build: String::new(),
+            screen_width: 1920,
+            screen_height: 1080,
+            is_ultrawide: false,
+            warning: String::new(),
+        }
+    }
+
+    #[test]
+    fn recommended_follows_the_card() {
+        let mut cur = LauncherSettings::default();
+        cur.game_dir = "G".into();
+        cur.extra = "VICTORY_X=1".into();
+
+        // 8 GB RDNA2: exactly the measured profile.
+        let small = recommended_preset(&cur, &card(8, "RDNA2"));
+        assert_eq!(render_ini(&small), render_ini(&cur));
+        assert!(CardTier::of(&card(8, "RDNA2")).measured());
+        // Unknown VRAM falls back to the measured profile.
+        assert_eq!(CardTier::of(&card(0, "Unknown")), CardTier::Small);
+
+        let mid = recommended_preset(&cur, &card(12, "RDNA3"));
+        assert_eq!((mid.quality.as_str(), mid.upscaler.as_str()), ("Auto", "FSR 4"));
+        assert_eq!(mid.game_dir, "G");
+        assert_eq!(mid.extra, "VICTORY_X=1");
+
+        let big = recommended_preset(&cur, &card(16, "RDNA2"));
+        assert_eq!(big.shadows, "2048px");
+        assert_eq!(big.upscaler, "FSR 3", "FSR 4 stays opt-in on RDNA2");
+        assert!(!CardTier::of(&card(16, "RDNA2")).measured());
     }
 
     #[test]

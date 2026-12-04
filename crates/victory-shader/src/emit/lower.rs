@@ -603,6 +603,32 @@ fn lane_regions(st: &Structured) -> Option<Vec<(usize, Vec<bool>)>> {
     Some(regions)
 }
 
+/// The per-lane branches (by block) whose regions span at least `min` blocks, are at least
+/// `scalar` percent scalar instructions (SALU, scalar loads, branches: a wave's state machine
+/// the console runs once for the wave), and whose wave-wide meaning is known
+/// ([`Structured::wave_any`]): `VICTORY_WIDE_REGION`'s candidates.
+pub(super) fn big_lane_branches(p: &Program, st: &Structured, min: usize, scalar: usize) -> Vec<usize> {
+    let Some(regions) = lane_regions(st) else { return Vec::new() };
+    regions
+        .into_iter()
+        .filter(|(d, region)| {
+            let (mut s, mut all) = (0usize, 0usize);
+            for (b, _) in region.iter().enumerate().filter(|(_, x)| **x) {
+                for inst in p.blocks.get(b).map_or(&[][..], |blk| &blk.insts[..]) {
+                    all += 1;
+                    if matches!(inst.fields, Fields::Sop { .. } | Fields::Sopp { .. } | Fields::Smem { .. }) {
+                        s += 1;
+                    }
+                }
+            }
+            region.iter().filter(|&&x| x).count() >= min
+                && s * 100 >= scalar * all.max(1)
+                && st.wave_any.get(*d).copied().flatten().is_some()
+        })
+        .map(|(d, _)| d)
+        .collect()
+}
+
 /// The per-lane branches (by block) whose regions hold a block of `needs` (blocks where two
 /// host waves must meet, [`take_needs`]): the ones to take wave-wide
 /// ([`crate::structure::structure_wide`]) so that every lane runs those blocks. None if one

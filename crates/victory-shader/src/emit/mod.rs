@@ -237,6 +237,39 @@ pub fn builder_bounds() -> bool {
     *ON.get_or_init(|| std::env::var_os("VICTORY_BVH_BOUNDS").is_none_or(|v| v != "0"))
 }
 
+/// `VICTORY_WIDE_REGION=<blocks>`: a compute program's per-lane branches around regions of
+/// at least that many blocks, mostly scalar code ([`wide_region_scalar`]), are taken
+/// wave-wide, as the console takes them. Unset: 500; `0`: none.
+///
+/// The screen-probe ray activation (`39f0e9ae`, ~75k console instructions, 61 % SALU) is a
+/// wave's state machine the console runs once for the wave behind a few per-lane early-outs.
+/// Lowered per lane, the AMD driver compiled it divergent: 1.1 MB of ISA, 256 VGPRs and
+/// 5.5 KB of scratch a lane. With its 9 such branches wave-wide: 0.55 MB and 3.5 KB (RGA,
+/// gfx1032), and on the RX 6600 its time on the card went from 4.56 to 2.08 ms a frame
+/// (median of 96 and 76 timing windows in the heavy city, two sessions), no visual fault.
+/// Of the title's 25,790 programs it changes only that one (taken for every per-lane region
+/// of 500+ blocks, 741 compute programs changed and none came out smaller in RGA).
+/// Not on a host that runs a console wave64 program as two 32-lane waves: there a
+/// wave-wide branch needs group barriers.
+/// Part of the translation: the shader cache keys on it (`victory-gpu`'s does).
+pub fn wide_region() -> Option<usize> {
+    static MIN: std::sync::OnceLock<Option<usize>> = std::sync::OnceLock::new();
+    *MIN.get_or_init(|| match std::env::var("VICTORY_WIDE_REGION") {
+        Ok(v) => v.trim().parse().ok().filter(|&n| n > 0),
+        Err(_) => Some(500),
+    })
+}
+
+/// `VICTORY_WIDE_REGION_SCALAR=<percent>`: how much of a region must be scalar
+/// instructions for `VICTORY_WIDE_REGION` to widen its branch (default 80). Part of the
+/// translation: the shader cache keys on it (`victory-gpu`'s does).
+pub fn wide_region_scalar() -> usize {
+    static PCT: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *PCT.get_or_init(|| {
+        std::env::var("VICTORY_WIDE_REGION_SCALAR").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(80)
+    })
+}
+
 /// The clean-up passes that run over a translated program before it is
 /// written (`bitcode::opt`): a set of that module's pass bits. Every pass
 /// is exact, so the switch is for telling a translator fault from a
@@ -677,6 +710,29 @@ pub fn emit(
                 other => {
                     if why {
                         eprintln!("SCALAR-SPLITS not widened: {:?}", other.err());
+                    }
+                }
+            }
+        }
+    }
+    // `VICTORY_WIDE_REGION` (on by default, see [`wide_region`]): the per-lane branches
+    // around big, mostly scalar regions taken wave-wide, as the console takes them, so the
+    // code inside stays uniform to the driver (vector instructions keep their lane guard).
+    if native.stage == HwStage::Cs
+        && !(native.wave64 && lower::host_max_wave() == 32)
+        && let Some(min) = wide_region()
+    {
+        let why = std::env::var_os("VICTORY_WAVE_WHY").is_some();
+        let seeds = lower::big_lane_branches(p, st, min, wide_region_scalar());
+        if why {
+            eprintln!("WIDE-REGION {} branches of {min}+ blocks", seeds.len());
+        }
+        if !seeds.is_empty() {
+            match widen(c, native, p, &seeds, why) {
+                Ok((shader, _)) => return Ok(shader),
+                Err(e) => {
+                    if why {
+                        eprintln!("WIDE-REGION not widened: {e}");
                     }
                 }
             }

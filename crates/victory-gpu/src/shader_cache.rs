@@ -155,6 +155,11 @@ fn build() -> [u8; BUILD_LEN] {
         if victory_shader::emit::memory_uint4() {
             bytes.extend_from_slice(b"VICTORY_MEMORY_UINT4=1");
         }
+        // `VICTORY_WIDE_REGION=<blocks>`: big per-lane regions taken wave-wide.
+        if let Some(min) = victory_shader::emit::wide_region() {
+            let pct = victory_shader::emit::wide_region_scalar();
+            bytes.extend_from_slice(format!("VICTORY_WIDE_REGION={min}/{pct}").as_bytes());
+        }
         // Vesper's translator options: a barrier's fences and a wave64
         // program's width. Only when on (read as the translator reads them),
         // so the translations cached without them keep their key.

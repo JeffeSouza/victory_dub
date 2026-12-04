@@ -1,4 +1,5 @@
 use crate::config::{GAME_EXE_NAME, LauncherSettings, TITLE_ID, TierPlan, build_tier_plan, inspect_paths};
+use crate::lang::tr;
 use crate::hardware::{HardwareInfo, clean_stale_amd_hkids, running_victory_pids};
 use chrono::Local;
 use serde::Serialize;
@@ -51,12 +52,12 @@ where
     let paths = inspect_paths(root, s);
     let exe = PathBuf::from(&paths.active_exe);
     if !exe.exists() {
-        return Err(format!("Executavel nao encontrado: {}", exe.display()));
+        return Err(format!("{}: {}", tr("Executável não encontrado", "Executable not found"), exe.display()));
     }
     let game_dir = PathBuf::from(&s.game_dir);
     let game_exe = game_dir.join(GAME_EXE_NAME);
     if !game_exe.exists() {
-        return Err(format!("Pasta do jogo invalida (faltando {GAME_EXE_NAME})"));
+        return Err(format!("{} ({GAME_EXE_NAME})", tr("Pasta do jogo inválida: falta", "Invalid game folder: missing")));
     }
 
     let tier = build_tier_plan(root, hw, s);
@@ -65,11 +66,11 @@ where
     // Step 1: translate shaders
     emit(TaskProgress {
         active: true,
-        phase: "Traduzindo shaders".into(),
+        phase: tr("Traduzindo shaders", "Translating shaders"),
         step: 1,
         total_steps: 2,
         percent: 4.0,
-        detail: "Verificando cache de shaders (pula os ja traduzidos)...".into(),
+        detail: tr("Verificando o cache de shaders (pula os já traduzidos)…", "Checking the shader cache (skips those already translated)…"),
         log_line: "Step 1/2: victory shaders ...".into(),
         done: false,
         error: None,
@@ -89,7 +90,7 @@ where
             let pct = estimate_shader_percent(&line, 1);
             emit(TaskProgress {
                 active: true,
-                phase: "Traduzindo shaders".into(),
+                phase: tr("Traduzindo shaders", "Translating shaders"),
                 step: 1,
                 total_steps: 2,
                 percent: pct,
@@ -102,17 +103,17 @@ where
     )?;
 
     if cancel.load(Ordering::Relaxed) {
-        return Err("Preparacao cancelada pelo usuario.".into());
+        return Err(tr("Preparação cancelada.", "Preparation cancelled."));
     }
 
     // Step 2: warm pipelines into host-pipelines.bin (PR #83)
     emit(TaskProgress {
         active: true,
-        phase: "Compilando pipelines".into(),
+        phase: tr("Compilando pipelines", "Building pipelines"),
         step: 2,
         total_steps: 2,
         percent: 55.0,
-        detail: format!("Aquecendo pipelines (library) com {jobs} threads..."),
+        detail: format!("{} ({jobs} threads)…", tr("Aquecendo a biblioteca de pipelines", "Warming the pipeline library")),
         log_line: format!("Step 2/2: victory warm --library --jobs {jobs}"),
         done: false,
         error: None,
@@ -133,7 +134,7 @@ where
             let pct = estimate_shader_percent(&line, 2);
             emit(TaskProgress {
                 active: true,
-                phase: "Compilando pipelines".into(),
+                phase: tr("Compilando pipelines", "Building pipelines"),
                 step: 2,
                 total_steps: 2,
                 percent: pct,
@@ -147,14 +148,14 @@ where
 
     let hkid = clean_stale_amd_hkids(false);
     let clean_note = if hkid.cleaned > 0 {
-        format!("Cache pronto · {} HKIDs limpos automaticamente", hkid.cleaned)
+        format!("{} · {} HKIDs", tr("Cache pronto, HKIDs limpos", "Cache ready, HKIDs cleaned"), hkid.cleaned)
     } else {
-        "Cache de shaders pronto!".to_string()
+        tr("Cache de shaders pronto.", "Shader cache ready.")
     };
 
     emit(TaskProgress {
         active: false,
-        phase: "Concluido".into(),
+        phase: tr("Concluído", "Done"),
         step: 2,
         total_steps: 2,
         percent: 100.0,
@@ -187,7 +188,7 @@ where
 
     let mut child = cmd
         .spawn()
-        .map_err(|e| format!("Nao foi possivel executar victory.exe: {e}"))?;
+        .map_err(|e| format!("{}: {e}", tr("Não foi possível executar o victory.exe", "Could not run victory.exe")))?;
 
     if let Some(stdout) = child.stdout.take() {
         let reader = BufReader::new(stdout);
@@ -206,9 +207,9 @@ where
 
     let status = child
         .wait()
-        .map_err(|e| format!("Erro aguardando victory.exe: {e}"))?;
+        .map_err(|e| format!("{}: {e}", tr("Erro esperando o victory.exe", "Error waiting for victory.exe")))?;
     if !status.success() && !cancel.load(Ordering::Relaxed) {
-        return Err(format!("victory.exe encerrou com codigo {:?}", status.code()));
+        return Err(format!("{} {:?}", tr("victory.exe terminou com o código", "victory.exe exited with code"), status.code()));
     }
     Ok(())
 }
@@ -244,15 +245,15 @@ pub fn launch_game_only(
     let paths = inspect_paths(root, s);
     let exe = PathBuf::from(&paths.active_exe);
     if !exe.exists() {
-        return Err(format!("Executavel nao encontrado: {}", exe.display()));
+        return Err(format!("{}: {}", tr("Executável não encontrado", "Executable not found"), exe.display()));
     }
     let game_exe = PathBuf::from(&s.game_dir).join(GAME_EXE_NAME);
     if !game_exe.exists() {
-        return Err(format!("Pasta do jogo invalida (faltando {GAME_EXE_NAME})"));
+        return Err(format!("{} ({GAME_EXE_NAME})", tr("Pasta do jogo inválida: falta", "Invalid game folder: missing")));
     }
 
     if !running_victory_pids().is_empty() {
-        return Err("O jogo (victory.exe) ja esta em execucao.".into());
+        return Err(tr("O jogo (victory.exe) já está aberto.", "The game (victory.exe) is already running."));
     }
 
     clean_stale_amd_hkids(false);
@@ -299,9 +300,9 @@ pub fn launch_game_only(
     apply_env(&mut cmd, &tier);
 
     cmd.spawn()
-        .map_err(|e| format!("Falha ao iniciar victory.exe: {e}"))?;
+        .map_err(|e| format!("{}: {e}", tr("Falha ao iniciar o victory.exe", "Failed to start victory.exe")))?;
 
-    Ok(format!("Jogo iniciado ({})", paths.active_build_label))
+    Ok(format!("{} ({})", tr("Jogo iniciado", "Game started"), paths.active_build_label))
 }
 
 pub fn kill_running_game() -> Result<usize, String> {
@@ -319,17 +320,17 @@ pub fn kill_running_game() -> Result<usize, String> {
 
 pub fn reset_shader_cache(root: &Path) -> Result<String, String> {
     if !running_victory_pids().is_empty() {
-        return Err("Feche o jogo antes de resetar o cache de shaders.".into());
+        return Err(tr("Feche o jogo antes de apagar o cache de shaders.", "Close the game before clearing the shader cache."));
     }
     let cache = root.join("cache");
     if !cache.exists() {
-        return Err("Nenhum cache de shaders encontrado para resetar.".into());
+        return Err(tr("Não há cache de shaders para apagar.", "There is no shader cache to clear."));
     }
     let stamp = Local::now().format("%Y%m%d-%H%M%S").to_string();
     let backup = root.join(format!("cache-old-{stamp}"));
     fs::rename(&cache, &backup)
-        .map_err(|e| format!("Nao foi possivel mover o cache: {e}"))?;
-    Ok(format!("Cache movido para {}. Rode Warm Shaders em seguida.", backup.file_name().unwrap().to_string_lossy()))
+        .map_err(|e| format!("{}: {e}", tr("Não foi possível mover o cache", "Could not move the cache")))?;
+    Ok(format!("{} {}. {}", tr("Cache movido para", "Cache moved to"), backup.file_name().unwrap().to_string_lossy(), tr("Aqueça os shaders antes de jogar.", "Warm the shaders before playing.")))
 }
 
 pub fn import_save_zip(root: &Path, zip_path: &Path) -> Result<String, String> {
@@ -356,7 +357,7 @@ try {{
     if (Test-Path -LiteralPath $to) {{ New-Item -ItemType Directory -Force $backup | Out-Null; Move-Item -LiteralPath $to (Join-Path $backup 'storage') }}
     Copy-Item -LiteralPath $storage.FullName $to -Recurse
   }}
-  Write-Output "Importado(s) $($dirs.Count) pasta(s) de save com sucesso!"
+  Write-Output $dirs.Count
 }} finally {{
   if (Test-Path -LiteralPath $tmp) {{ Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue }}
 }}"#,
@@ -371,13 +372,14 @@ try {{
         .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", &script])
         .creation_flags(CREATE_NO_WINDOW)
         .output()
-        .map_err(|e| format!("Falha ao importar save: {e}"))?;
+        .map_err(|e| format!("{}: {e}", tr("Falha ao importar o save", "Failed to import the save")))?;
 
     if out.status.success() {
-        Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+        let n = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        Ok(format!("{} {n}", tr("Pastas de save importadas:", "Save folders imported:")))
     } else {
         let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
-        Err(if err.is_empty() { "Falha ao importar save.".into() } else { err })
+        Err(if err.is_empty() { tr("Falha ao importar o save.", "Failed to import the save.") } else { err })
     }
 }
 
@@ -431,7 +433,7 @@ fn set_xml_value(xml: &mut String, path: &str, value: &str) -> bool {
 }
 
 /// Patches existing `data/<title>/storage/settings/settings.xml` files before
-/// launch with clean image + GPU-friendly defaults (Wave 10, inspired by Leila).
+/// launch with clean image + GPU-friendly defaults (after the Leila launcher).
 /// Keeps a one-time `.xml.original` backup alongside each patched file.
 fn apply_game_settings_xml(root: &Path, tier: &TierPlan, s: &LauncherSettings) {
     let data_dir = root.join("data");
@@ -443,7 +445,7 @@ fn apply_game_settings_xml(root: &Path, tier: &TierPlan, s: &LauncherSettings) {
         _ => ("1920", "1080"),
     };
     let rcas_active = tier.env.contains_key("VICTORY_FSR_SHARP");
-    let rt_on = s.ray_tracing == "software";
+    let rt_on = s.ray_tracing == "Software";
     let updates: &[(&str, &str)] = &[
         ("video/uiResolution/width", ui_w),
         ("video/uiResolution/height", ui_h),

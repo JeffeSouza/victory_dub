@@ -1,17 +1,98 @@
+//! The launcher's settings (`victory.ini`), the switch catalog and the plan
+//! of environment variables handed to `victory.exe`.
+//!
+//! The switches the user turns on and off live in `catalog/switches.json`:
+//! each says what it does, what was measured and which variables it sets.
+//! The base variables every launch sets are there too, grouped. This file
+//! only holds what depends on the hardware or on the graphics settings.
+
 use crate::hardware::HardwareInfo;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 pub const GAME_EXE_NAME: &str = "game_scarlett_master.exe";
 pub const TITLE_ID: &str = "7952987A";
-pub const CUSTOM_EXE_DEFAULT: &str = r"C:\GTA\victory-amd-jeff\target\release\victory.exe";
-pub const RUNTIME_ROOT_DEFAULT: &str = r"D:\Games\GTA\AMD";
+
+const CATALOG_JSON: &str = include_str!("../catalog/switches.json");
+
+// ---------------------------------------------------------------- catalog
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct FlagText {
+    pub name: String,
+    pub does: String,
+    pub measured: String,
+    pub note: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Flag {
+    pub id: String,
+    pub category: String,
+    /// `rec`, `base`, `exp`, `flat`, `risk` or `diag`.
+    pub status: String,
+    pub default: bool,
+    pub env: BTreeMap<String, String>,
+    #[serde(default)]
+    pub impacts: Vec<String>,
+    #[serde(default)]
+    pub source: Option<String>,
+    pub pt: FlagText,
+    pub en: FlagText,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BaseGroup {
+    pub id: String,
+    pub pt: FlagText,
+    pub en: FlagText,
+    pub env: BTreeMap<String, String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Catalog {
+    pub version: u32,
+    pub categories: Vec<String>,
+    pub flags: Vec<Flag>,
+    pub base: Vec<BaseGroup>,
+}
+
+impl Catalog {
+    pub fn flag(&self, id: &str) -> Option<&Flag> {
+        self.flags.iter().find(|f| f.id == id)
+    }
+
+    fn base_env(&self) -> BTreeMap<String, String> {
+        let mut env = BTreeMap::new();
+        for group in &self.base {
+            env.extend(group.env.iter().map(|(k, v)| (k.clone(), v.clone())));
+        }
+        env
+    }
+
+    pub fn defaults(&self) -> BTreeMap<String, bool> {
+        self.flags.iter().map(|f| (f.id.clone(), f.default)).collect()
+    }
+}
+
+pub fn catalog() -> &'static Catalog {
+    static CATALOG: OnceLock<Catalog> = OnceLock::new();
+    CATALOG.get_or_init(|| {
+        serde_json::from_str(CATALOG_JSON).expect("catalog/switches.json is valid")
+    })
+}
+
+// --------------------------------------------------------------- settings
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct LauncherSettings {
+    /// `auto`, `pt` or `en`.
+    pub language: String,
     pub game_dir: String,
     pub quality: String,
     pub resolution: String,
@@ -22,7 +103,6 @@ pub struct LauncherSettings {
     pub overlay: String,
     pub mouse: String,
     pub mouse_sens: String,
-    pub prompts: String,
     pub shadows: String,
     pub lod_scale: String,
     pub small_cull: String,
@@ -35,55 +115,59 @@ pub struct LauncherSettings {
     pub fsr_sharp: String,
     pub frame_gen: String,
     pub precompile: String,
+    pub binary: String,
+    /// `PC Keys` or `Xbox`: key caps over the title's button pictures.
+    pub prompts: String,
     pub skip_intro: String,
     pub ultrawide: String,
-    pub binary: String,
-    pub bvh_skip: String,
-    pub section_256mb: String,
-    pub anti_stutter: String,
-    pub scoped_barriers: String,
-    pub heap_recheck: String,
-    pub gpu_profile: String,
+    /// Catalog switch id -> on.
+    pub switches: BTreeMap<String, bool>,
+    /// Free `KEY=VALUE;...` pairs, applied last.
     pub extra: String,
 }
 
 impl Default for LauncherSettings {
     fn default() -> Self {
         Self {
+            language: "auto".into(),
             game_dir: String::new(),
-            quality: "Low".to_string(),
-            resolution: "1080p".to_string(),
-            console: "Series S".to_string(),
-            frame_rate: "Locked 30".to_string(),
-            ray_tracing: "Off".to_string(),
-            window: "Borderless".to_string(),
-            overlay: "On".to_string(),
-            mouse: "On".to_string(),
-            mouse_sens: "3.0".to_string(),
-            prompts: "PC Keys".to_string(),
-            shadows: "1024px (faster)".to_string(),
-            lod_scale: "Default".to_string(),
-            small_cull: "2.0".to_string(),
-            vehicle_lod_bias: "0.5".to_string(),
-            near_mode: "Balanced".to_string(),
-            lighting: "Balanced Bright".to_string(),
-            performance: "Off".to_string(),
-            upscaler: "FSR 3".to_string(),
-            upscale_quality: "Balanced".to_string(),
-            fsr_sharp: "0.5".to_string(),
-            frame_gen: "Off".to_string(),
-            precompile: "On".to_string(),
-            skip_intro: "On".to_string(),
-            ultrawide: "Off".to_string(),
-            binary: "Custom Native".to_string(),
-            bvh_skip: "On".to_string(),
-            section_256mb: "On".to_string(),
-            anti_stutter: "On".to_string(),
-            scoped_barriers: "Off".to_string(),
-            heap_recheck: "Off".to_string(),
-            gpu_profile: "On".to_string(),
+            quality: "Low".into(),
+            resolution: "1080p".into(),
+            console: "Series S".into(),
+            frame_rate: "Locked 30".into(),
+            ray_tracing: "Off".into(),
+            window: "Borderless".into(),
+            overlay: "On".into(),
+            mouse: "On".into(),
+            mouse_sens: "3.0".into(),
+            shadows: "1024px (faster)".into(),
+            lod_scale: "Default".into(),
+            small_cull: "2.0".into(),
+            vehicle_lod_bias: "0.5".into(),
+            near_mode: "Balanced".into(),
+            lighting: "Balanced Bright".into(),
+            performance: "Off".into(),
+            upscaler: "FSR 3".into(),
+            upscale_quality: "Balanced".into(),
+            fsr_sharp: "0.5".into(),
+            frame_gen: "Off".into(),
+            precompile: "On".into(),
+            binary: "Custom Native".into(),
+            prompts: "PC Keys".into(),
+            skip_intro: "On".into(),
+            ultrawide: "Off".into(),
+            switches: catalog().defaults(),
             extra: String::new(),
         }
+    }
+}
+
+impl LauncherSettings {
+    pub fn is_on(&self, id: &str) -> bool {
+        self.switches
+            .get(id)
+            .copied()
+            .unwrap_or_else(|| catalog().flag(id).is_some_and(|f| f.default))
     }
 }
 
@@ -129,13 +213,11 @@ pub fn detect_runtime_root() -> PathBuf {
             }
         }
     }
-    let default_root = PathBuf::from(RUNTIME_ROOT_DEFAULT);
-    if default_root.exists() {
-        return default_root;
-    }
     std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
 }
 
+/// The `victory.exe` beside the launcher, else the nearest
+/// `target\release\victory.exe` above it (a launcher run from the checkout).
 pub fn detect_custom_exe() -> PathBuf {
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
@@ -144,7 +226,6 @@ pub fn detect_custom_exe() -> PathBuf {
                 return local;
             }
         }
-        // C:\GTA\victory-amd-jeff\launcher\target\release\victory-launcher.exe -> ..\..\..\target\release\victory.exe
         for ancestor in exe.ancestors().skip(1) {
             let candidate = ancestor.join("target").join("release").join("victory.exe");
             if candidate.exists() {
@@ -152,104 +233,171 @@ pub fn detect_custom_exe() -> PathBuf {
             }
         }
     }
-    PathBuf::from(CUSTOM_EXE_DEFAULT)
+    PathBuf::from("victory.exe")
 }
 
+/// The ini keys the old launchers wrote for switches now in the catalog.
+const LEGACY_KEYS: &[(&str, &str, bool)] = &[
+    // (ini key, catalog id, value that means "on")
+    ("BvhSkip", "bvh_skip", true),
+    ("Section256MB", "section_256mb", true),
+    ("AntiStutter", "anti_stutter", true),
+    ("ScopedBarriers", "scoped_barriers", true),
+    ("HeapRecheck", "skip_heap_recheck", false),
+    ("GpuProfile", "card_spans", true),
+];
+
 pub fn load_settings(root: &Path) -> LauncherSettings {
+    let content = fs::read_to_string(root.join("victory.ini")).unwrap_or_default();
+    let mut s = parse_ini(&content);
+
+    if s.game_dir.is_empty() || !Path::new(&s.game_dir).join(GAME_EXE_NAME).exists() {
+        let fallbacks = [root.to_path_buf(), root.parent().unwrap_or(root).to_path_buf()];
+        s.game_dir = fallbacks
+            .iter()
+            .find(|c| c.join(GAME_EXE_NAME).exists())
+            .map(|c| c.to_string_lossy().to_string())
+            .unwrap_or_default();
+    }
+    s
+}
+
+fn parse_ini(content: &str) -> LauncherSettings {
     let mut s = LauncherSettings::default();
-    let ini_path = root.join("victory.ini");
-    if let Ok(content) = fs::read_to_string(&ini_path) {
-        let content = content.strip_prefix('\u{feff}').unwrap_or(&content);
-        for line in content.lines() {
-            let trimmed = line.trim();
-            if trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with(';') {
-                continue;
+    let content = content.strip_prefix('\u{feff}').unwrap_or(content);
+    let mut listed: Option<Vec<String>> = None;
+    let mut legacy = BTreeMap::<&str, bool>::new();
+
+    for line in content.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with(';') {
+            continue;
+        }
+        let Some((k, v)) = trimmed.split_once('=') else { continue };
+        let (k, v) = (k.trim(), v.trim().to_string());
+        match k {
+            "Language" => s.language = v,
+            "GameDir" => s.game_dir = v,
+            "Quality" => s.quality = v,
+            "Resolution" => s.resolution = v,
+            "Console" => s.console = strip_paren_hint(&v),
+            "FrameRate" => s.frame_rate = v,
+            "RayTracing" => s.ray_tracing = v,
+            "Window" => s.window = v,
+            "Overlay" => s.overlay = v,
+            "Mouse" => s.mouse = v,
+            "MouseSens" => s.mouse_sens = v,
+            "Shadows" => s.shadows = v,
+            "LodScale" => s.lod_scale = v,
+            "SmallCull" => s.small_cull = v,
+            "VehicleLodBias" => s.vehicle_lod_bias = v,
+            "NearMode" => s.near_mode = v,
+            "Lighting" => s.lighting = v,
+            "Performance" => s.performance = v,
+            "Upscaler" => s.upscaler = strip_paren_hint(&v),
+            "UpscaleQuality" => s.upscale_quality = v,
+            "FsrSharp" => s.fsr_sharp = v,
+            "FrameGen" => s.frame_gen = strip_paren_hint(&v),
+            "Precompile" => s.precompile = v,
+            "Binary" => s.binary = v,
+            "Prompts" => s.prompts = v,
+            "SkipIntro" => s.skip_intro = v,
+            "Ultrawide" => s.ultrawide = v,
+            "Switches" => {
+                listed = Some(
+                    v.split(',')
+                        .map(|p| p.trim().to_string())
+                        .filter(|p| !p.is_empty())
+                        .collect(),
+                )
             }
-            if let Some((k, v)) = trimmed.split_once('=') {
-                let k = k.trim();
-                let v = v.trim().to_string();
-                match k {
-                    "GameDir" => s.game_dir = v,
-                    "Quality" => s.quality = v,
-                    "Resolution" => s.resolution = v,
-                    "Console" => s.console = strip_paren_hint(&v),
-                    "FrameRate" => s.frame_rate = v,
-                    "RayTracing" => s.ray_tracing = v,
-                    "Window" => s.window = v,
-                    "Overlay" => s.overlay = v,
-                    "Mouse" => s.mouse = v,
-                    "MouseSens" => s.mouse_sens = v,
-                    "Prompts" => s.prompts = v,
-                    "Shadows" => s.shadows = v,
-                    "LodScale" => s.lod_scale = v,
-                    "SmallCull" => s.small_cull = v,
-                    "VehicleLodBias" => s.vehicle_lod_bias = v,
-                    "NearMode" => s.near_mode = v,
-                    "Lighting" => s.lighting = v,
-                    "Performance" => s.performance = v,
-                    "Upscaler" => s.upscaler = strip_paren_hint(&v),
-                    "UpscaleQuality" => s.upscale_quality = v,
-                    "FsrSharp" => s.fsr_sharp = v,
-                    "FrameGen" => s.frame_gen = strip_paren_hint(&v),
-                    "Precompile" => s.precompile = v,
-                    "SkipIntro" => s.skip_intro = v,
-                    "Ultrawide" => s.ultrawide = v,
-                    "Binary" => s.binary = v,
-                    "BvhSkip" => s.bvh_skip = v,
-                    "Section256MB" => s.section_256mb = v,
-                    "AntiStutter" => s.anti_stutter = v,
-                    "ScopedBarriers" => s.scoped_barriers = v,
-                    "HeapRecheck" => s.heap_recheck = v,
-                    "GpuProfile" => s.gpu_profile = v,
-                    "Extra" => s.extra = v,
-                    _ => {}
+            "Extra" => s.extra = v,
+            other => {
+                if let Some((_, id, on_means)) = LEGACY_KEYS.iter().find(|(key, _, _)| *key == other) {
+                    legacy.insert(id, (v != "Off") == *on_means);
                 }
             }
         }
     }
 
-    if s.game_dir.is_empty() || !Path::new(&s.game_dir).join(GAME_EXE_NAME).exists() {
-        let mut found = None;
-        let fallbacks = [
-            root.to_path_buf(),
-            root.parent().unwrap_or(root).to_path_buf(),
-        ];
-        for cand in fallbacks {
-            if cand.join(GAME_EXE_NAME).exists() {
-                found = Some(cand.to_string_lossy().to_string());
-                break;
+    let cat = catalog();
+    match listed {
+        // `Switches=` is the full list of what is on.
+        Some(ids) => {
+            for flag in &cat.flags {
+                s.switches.insert(flag.id.clone(), ids.contains(&flag.id));
             }
         }
-        s.game_dir = found.unwrap_or_default();
+        // An ini from before the catalog: the old keys say the rest.
+        None => {
+            for (id, on) in legacy {
+                s.switches.insert(id.to_string(), on);
+            }
+        }
     }
+    s.extra = migrate_extra(&mut s.switches, &s.extra);
     s
 }
 
+/// Moves out of `extra` every catalog switch it holds whole (each of its
+/// variables either in `extra` with the switch's value, or already in the
+/// base with it): the switch is turned on and its pairs leave `extra`.
+fn migrate_extra(switches: &mut BTreeMap<String, bool>, extra: &str) -> String {
+    let cat = catalog();
+    let base = cat.base_env();
+    let mut pairs: Vec<(String, String)> = extra
+        .split(';')
+        .filter_map(|p| p.split_once('='))
+        .map(|(k, v)| (k.trim().to_string(), v.trim().to_string()))
+        .filter(|(k, _)| !k.is_empty())
+        .collect();
+
+    for flag in &cat.flags {
+        let in_extra = |k: &String, v: &String| pairs.iter().any(|(pk, pv)| pk == k && pv == v);
+        let whole = flag
+            .env
+            .iter()
+            .all(|(k, v)| in_extra(k, v) || base.get(k) == Some(v));
+        let any = flag.env.iter().any(|(k, v)| in_extra(k, v));
+        if whole && any {
+            switches.insert(flag.id.clone(), true);
+            pairs.retain(|(k, v)| flag.env.get(k) != Some(v));
+        }
+    }
+    pairs
+        .iter()
+        .map(|(k, v)| format!("{k}={v}"))
+        .collect::<Vec<_>>()
+        .join(";")
+}
+
 pub fn save_settings(root: &Path, s: &LauncherSettings) -> Result<(), String> {
-    let ini_path = root.join("victory.ini");
-    let console_out = if s.console == "Series X" {
-        "Series X (heavier)"
-    } else {
-        s.console.as_str()
-    };
-    let fg_out = if s.frame_gen == "Auto" {
-        "Auto (newest for this card)"
-    } else {
-        s.frame_gen.as_str()
-    };
+    fs::write(root.join("victory.ini"), render_ini(s))
+        .map_err(|e| format!("victory.ini: {e}"))
+}
+
+fn render_ini(s: &LauncherSettings) -> String {
+    let console_out = if s.console == "Series X" { "Series X (heavier)" } else { s.console.as_str() };
+    let fg_out = if s.frame_gen == "Auto" { "Auto (newest for this card)" } else { s.frame_gen.as_str() };
+    let on: Vec<&str> = catalog()
+        .flags
+        .iter()
+        .filter(|f| s.is_on(&f.id))
+        .map(|f| f.id.as_str())
+        .collect();
 
     let lines = [
+        format!("Language={}", s.language),
         format!("GameDir={}", s.game_dir.trim()),
         format!("Quality={}", s.quality),
         format!("Resolution={}", s.resolution),
-        format!("Console={}", console_out),
+        format!("Console={console_out}"),
         format!("FrameRate={}", s.frame_rate),
         format!("RayTracing={}", s.ray_tracing),
         format!("Window={}", s.window),
         format!("Overlay={}", s.overlay),
         format!("Mouse={}", s.mouse),
         format!("MouseSens={}", s.mouse_sens),
-        format!("Prompts={}", s.prompts),
         format!("Shadows={}", s.shadows),
         format!("LodScale={}", s.lod_scale),
         format!("SmallCull={}", s.small_cull),
@@ -260,58 +408,26 @@ pub fn save_settings(root: &Path, s: &LauncherSettings) -> Result<(), String> {
         format!("Upscaler={}", s.upscaler),
         format!("UpscaleQuality={}", s.upscale_quality),
         format!("FsrSharp={}", s.fsr_sharp),
-        format!("FrameGen={}", fg_out),
+        format!("FrameGen={fg_out}"),
         format!("Precompile={}", s.precompile),
+        format!("Binary={}", s.binary),
+        format!("Prompts={}", s.prompts),
         format!("SkipIntro={}", s.skip_intro),
         format!("Ultrawide={}", s.ultrawide),
-        format!("Binary={}", s.binary),
-        format!("BvhSkip={}", s.bvh_skip),
-        format!("Section256MB={}", s.section_256mb),
-        format!("AntiStutter={}", s.anti_stutter),
-        format!("ScopedBarriers={}", s.scoped_barriers),
-        format!("HeapRecheck={}", s.heap_recheck),
-        format!("GpuProfile={}", s.gpu_profile),
+        format!("Switches={}", on.join(",")),
         format!("Extra={}", s.extra.trim()),
     ];
-    let body = lines.join("\r\n") + "\r\n";
-    fs::write(&ini_path, body).map_err(|e| format!("Falha ao salvar victory.ini: {e}"))
+    lines.join("\r\n") + "\r\n"
 }
 
-pub fn recommended_rx6600_preset(current_game_dir: &str) -> LauncherSettings {
+/// The recommended profile for an 8 GB card: the defaults, keeping the game
+/// folder and the language.
+pub fn recommended_preset(current: &LauncherSettings) -> LauncherSettings {
     LauncherSettings {
-        game_dir: current_game_dir.to_string(),
-        quality: "Low".to_string(),
-        resolution: "1080p".to_string(),
-        console: "Series S".to_string(),
-        frame_rate: "Locked 30".to_string(),
-        ray_tracing: "Off".to_string(),
-        window: "Borderless".to_string(),
-        overlay: "On".to_string(),
-        mouse: "On".to_string(),
-        mouse_sens: "3.0".to_string(),
-        prompts: "PC Keys".to_string(),
-        shadows: "1024px (faster)".to_string(),
-        lod_scale: "Default".to_string(),
-        small_cull: "2.0".to_string(),
-        vehicle_lod_bias: "0.5".to_string(),
-        near_mode: "Balanced".to_string(),
-        lighting: "Balanced Bright".to_string(),
-        performance: "Off".to_string(),
-        upscaler: "FSR 3".to_string(),
-        upscale_quality: "Balanced".to_string(),
-        fsr_sharp: "0.5".to_string(),
-        frame_gen: "Off".to_string(),
-        precompile: "On".to_string(),
-        skip_intro: "On".to_string(),
-        ultrawide: "Off".to_string(),
-        binary: "Custom Native".to_string(),
-        bvh_skip: "On".to_string(),
-        section_256mb: "On".to_string(),
-        anti_stutter: "On".to_string(),
-        scoped_barriers: "Off".to_string(),
-        heap_recheck: "Off".to_string(),
-        gpu_profile: "On".to_string(),
-        extra: String::new(),
+        game_dir: current.game_dir.clone(),
+        language: current.language.clone(),
+        extra: current.extra.clone(),
+        ..LauncherSettings::default()
     }
 }
 
@@ -322,25 +438,12 @@ pub fn inspect_paths(root: &Path, s: &LauncherSettings) -> PathsInfo {
     let stock_exists = stock_exe.exists();
 
     let use_custom = s.binary != "Stock" && custom_exists;
-    let active_exe = if use_custom {
-        custom_exe.clone()
-    } else {
-        stock_exe.clone()
-    };
+    let active_exe = if use_custom { custom_exe.clone() } else { stock_exe.clone() };
 
-    let base_ver = fs::read_to_string(root.join("version.txt"))
+    let version = fs::read_to_string(root.join("version.txt"))
         .map(|v| v.trim().to_string())
-        .unwrap_or_else(|_| "v2026.11.30.8".to_string());
-    let version = if use_custom {
-        format!("{base_ver}+jeff")
-    } else {
-        base_ver
-    };
-    let active_build_label = if use_custom {
-        "victory-dub (Native AVX2)".to_string()
-    } else {
-        "Stock VIctory AMD".to_string()
-    };
+        .unwrap_or_else(|_| env!("CARGO_PKG_VERSION").to_string());
+    let active_build_label = if use_custom { "Victory Dub (x86-64-v3)" } else { "victory.exe" }.to_string();
 
     let game_exe_found = !s.game_dir.is_empty() && Path::new(&s.game_dir).join(GAME_EXE_NAME).exists();
     let (cache_files, cache_bytes) = dir_stats(&root.join("cache"));
@@ -389,134 +492,40 @@ fn strip_paren_hint(val: &str) -> String {
     }
 }
 
+// ------------------------------------------------------------------- plan
+
 pub fn build_tier_plan(root: &Path, hw: &HardwareInfo, s: &LauncherSettings) -> TierPlan {
-    let mut env = BTreeMap::<String, String>::new();
-
-    // Base proven env (as the earlier VIctory.ps1 launcher set it)
-    let base: &[(&str, &str)] = &[
-        ("VICTORY_FSR_PC", "1"),
-        ("VICTORY_SCALAR_SPLITS", "0"),
-        ("VICTORY_FRAMEGEN_AHEAD", "1"),
-        ("VICTORY_FRAMEGEN_HUDLESS", "1"),
-        ("VICTORY_COMPUTE_WAIT_MS", "5000"),
-        ("VICTORY_COMPUTE_LATE_WAIT_MS", "400"),
-        ("VICTORY_HELPER_PRIORITY", "1"),
-        ("VICTORY_PROCESS_PRIORITY", "normal"),
-        ("VICTORY_SUBMIT_FRAMES", "2"),
-        ("VICTORY_SUBMIT_DEPTH", "128"),
-        ("VICTORY_CARD_STEPS", "2"),
-        ("VICTORY_PLACED_ORDER", "1"),
-        ("VICTORY_FETCH_CHECK", "1"),
-        ("VICTORY_TEXTURE_NO_WAIT", "1"),
-        ("VICTORY_TEXTURE_LOOK_MS", "1000"),
-        ("VICTORY_TEXTURE_STAGE_MS", "12"),
-        ("VICTORY_TEXTURE_HASH_RARE", "1"),
-        ("VICTORY_NULL_COPIED", "1"),
-        ("VICTORY_RELAY", "2"),
-        ("VICTORY_WIDE_BACK", "1"),
-        ("VICTORY_WIDE_SPIN", "0"),
-        ("VICTORY_RAW_MOVE_AMD", "1"),
-        ("VICTORY_TEXBACK_ASYNC", "1"),
-        ("VICTORY_LIST_VIEWS_FRAME", "1"),
-        ("VICTORY_SHARE_TABLES", "0"),
-        ("VICTORY_CARD_REHASH_RUNS", "1"),
-        ("VICTORY_JOIN_COPIES", "1"),
-        ("VICTORY_JOIN_BARRIERS", "1"),
-        ("VICTORY_UP_QUEUE", "1"),
-        ("VICTORY_INDIRECT_WINDOW", "0"),
-        ("VICTORY_RELAY_COPY", "1"),
-        ("VICTORY_INDIRECT_BATCH", "2"),
-        ("VICTORY_MAP_THREADS", "1"),
-        ("VICTORY_CARD_AWAKE", "1"),
-        ("VICTORY_SHOW_AFTER", "1"),
-        ("VICTORY_PIPELINE_WAIT_MS", "32"),
-        ("VICTORY_KEEP_SHOWN", "2"),
-        ("VICTORY_TEXTURE_AWAY_MS", "10000"),
-        ("VICTORY_THIN", "1"),
-        ("VICTORY_THIN_THREADS", "4"),
-        ("VICTORY_LAND_THREADS", "3"),
-        ("VICTORY_LAND_SKIP", "1"),
-        ("VICTORY_JOIN_PARTS", "16"),
-        ("VICTORY_UPLOAD_AHEAD", "1"),
-        ("VICTORY_HOLES_ONCE", "30"),
-        ("VICTORY_FILE_CACHE", "1"),
-        ("VICTORY_WC_NO_BACK", "1"),
-        ("VICTORY_WC_KEEP_STORES", "1"),
-        ("VICTORY_CLOSED_PLAN", "1"),
-        ("VICTORY_PORT_JOURNAL", "1"),
-        ("VICTORY_PORT_GUARD", "1"),
-        ("VICTORY_PORT_DESCRIPTORS", "1"),
-        ("VICTORY_SWEEP_ASYNC", "1"),
-        ("VICTORY_LIBRARY", "1"),
-        ("VICTORY_LIBRARY_STORE_LATER", "1"),
-        ("VICTORY_LIBRARY_SAVE_S", "60"),
-        ("VICTORY_PIPELINE_BOOK", "1"),
-        ("VICTORY_PIPELINE_WORKERS", "4"),
-        ("VICTORY_RESIDENCY", "1"),
-        ("VICTORY_SEGMENT_TIGHT", "92"),
-        ("VICTORY_STAGING_IDLE_MS", "1500"),
-        ("VICTORY_WINDOW_IDLE_MS", "2500"),
-        ("VICTORY_SCRATCH_SPARE_MB", "128"),
-        ("VICTORY_READ_KEEP_MB", "16"),
-        ("VICTORY_WAIT_RESIDENT", "textures"),
-        ("VICTORY_KEEP_FREED", "0"),
-        ("VICTORY_LIST_IDLE_MOST", "1024"),
-        ("VICTORY_LIST_IDLE_TRIM_S", "60"),
-        ("VICTORY_LATE_WAIT_LISTS", "160"),
-        ("VICTORY_BURY_LAG", "4"),
-        ("VICTORY_SNAPSHOT_POOL", "32"),
-        ("VICTORY_MEMORY_MAP", "0"),
-        ("VICTORY_FILE_PHYSICAL", "auto"),
-        ("VICTORY_STAGING_BAR", "0"),
-        ("VICTORY_SEND_BAR", "1"),
-        ("VICTORY_VIEW_HEAP_BITS", "22"),
-        ("VICTORY_SKIP_PIPELINES", "240cb516c1af0bc3"),
-        ("VICTORY_KBM_PC", "1"),
-        ("VICTORY_PANEL", "1"),
-        ("VICTORY_PORT_CONSTANTS", "1"),
-        ("VICTORY_PORT_ALL", "1"),
-        ("VICTORY_CARD_BUFFERS_MIN_MB", "1"),
-        ("VICTORY_WINDOW_KB", "512"),
-        ("VICTORY_WINDOW_TAILS", "1"),
-        ("VICTORY_POOL_SMALL", "1"),
-        ("VICTORY_WIDE_MERGE", "1"),
-        ("VICTORY_SUBMIT_SPLIT", "1"),
-        ("VICTORY_PORT_CBV", "1"),
-        ("VICTORY_PORT_CBV_SHADOW", "2"),
-        ("VICTORY_FSR_4K", "performance"),
-        ("VICTORY_FILL_TITLE", "2"),
-        ("MIMALLOC_PURGE_DELAY", "0"),
-        ("MIMALLOC_ARENA_EAGER_COMMIT", "0"),
-        ("VICTORY_WINDOWS_BAR_MB", "1024"),
-        ("VICTORY_CARD_WINDOWS_MB", "2560"),
-    ];
-    for (k, v) in base {
-        env.insert((*k).to_string(), (*v).to_string());
+    let cat = catalog();
+    let mut env = cat.base_env();
+    fn set(env: &mut BTreeMap<String, String>, k: &str, v: &str) {
+        env.insert(k.to_string(), v.to_string());
     }
 
-    // Lighting preset
-    if s.lighting == "Stock" {
-        env.insert("VICTORY_AMBIENT".into(), "1.0".into());
-    } else if s.lighting == "Bright Night" {
-        env.insert("VICTORY_AMBIENT".into(), "1.6".into());
-        env.insert("VICTORY_AMBIENT_AIR".into(), "0.85".into());
-        env.insert("VICTORY_AMBIENT_REFLECT".into(), "1.0".into());
-        env.insert("VICTORY_AMBIENT_SHADE".into(), "0.95,0.75".into());
-    } else {
-        env.insert("VICTORY_AMBIENT".into(), "1.25".into());
-        env.insert("VICTORY_AMBIENT_AIR".into(), "0.6".into());
-        env.insert("VICTORY_AMBIENT_REFLECT".into(), "1.0".into());
-        env.insert("VICTORY_AMBIENT_SHADE".into(), "0.7,0.5".into());
+    // Lighting
+    match s.lighting.as_str() {
+        "Stock" => set(&mut env, "VICTORY_AMBIENT", "1.0"),
+        "Bright Night" => {
+            set(&mut env, "VICTORY_AMBIENT", "1.6");
+            set(&mut env, "VICTORY_AMBIENT_AIR", "0.85");
+            set(&mut env, "VICTORY_AMBIENT_REFLECT", "1.0");
+            set(&mut env, "VICTORY_AMBIENT_SHADE", "0.95,0.75");
+        }
+        _ => {
+            set(&mut env, "VICTORY_AMBIENT", "1.25");
+            set(&mut env, "VICTORY_AMBIENT_AIR", "0.6");
+            set(&mut env, "VICTORY_AMBIENT_REFLECT", "1.0");
+            set(&mut env, "VICTORY_AMBIENT_SHADE", "0.7,0.5");
+        }
     }
 
-    // Paths & logging
-    env.insert("VICTORY_GAME_DIR".into(), s.game_dir.clone());
-    env.insert("VICTORY_CACHE_DIR".into(), root.join("cache").to_string_lossy().to_string());
-    env.insert("VICTORY_DATA_DIR".into(), root.join("data").to_string_lossy().to_string());
-    env.insert("VICTORY_FIDELITYFX_DIR".into(), root.join("fidelityfx").to_string_lossy().to_string());
-    env.insert("VICTORY_LOG".into(), "info".into());
+    // Paths and logging
+    set(&mut env, "VICTORY_GAME_DIR", &s.game_dir);
+    set(&mut env, "VICTORY_CACHE_DIR", &root.join("cache").to_string_lossy());
+    set(&mut env, "VICTORY_DATA_DIR", &root.join("data").to_string_lossy());
+    set(&mut env, "VICTORY_FIDELITYFX_DIR", &root.join("fidelityfx").to_string_lossy());
+    set(&mut env, "VICTORY_LOG", "info");
 
-    // Quality tier
+    // Texture quality and card memory budgets
     let quality = if s.quality == "Auto" {
         if hw.vram_gb >= 16 {
             "High"
@@ -528,145 +537,132 @@ pub fn build_tier_plan(root: &Path, hw: &HardwareInfo, s: &LauncherSettings) -> 
     } else {
         s.quality.as_str()
     };
-
+    let small_card = hw.vram_gb <= 10;
     match quality {
         "High" => {
-            env.insert("VICTORY_TEXTURE_MAX".into(), "1024".into());
-            env.insert("VICTORY_CARD_BUFFERS_MB".into(), "512".into());
-            if hw.vram_gb <= 10 {
-                // On 8 GB GPUs, keep loose windows out of VRAM even on High so
-                // `pool_tex` keeps the full ~2.6 GB texture budget (prevents
-                // `null_no_room` flat green distant trees).
-                env.insert("VICTORY_TEXTURE_KEEP_PERCENT".into(), "65".into());
-                env.insert("VICTORY_TEXTURE_ROOM_PERCENT".into(), "78".into());
-                env.insert("VICTORY_CARD_ROOM_FOR_TARGETS_MB".into(), "1024".into());
-                env.insert("VICTORY_WINDOWS_BAR_MB".into(), "0".into());
-                env.insert("VICTORY_CARD_WINDOWS_MB".into(), "0".into());
+            set(&mut env, "VICTORY_TEXTURE_MAX", "1024");
+            set(&mut env, "VICTORY_CARD_BUFFERS_MB", "512");
+            if small_card {
+                // Loose windows stay out of VRAM so the texture pool keeps its
+                // budget (no flat distant trees).
+                set(&mut env, "VICTORY_TEXTURE_KEEP_PERCENT", "65");
+                set(&mut env, "VICTORY_TEXTURE_ROOM_PERCENT", "78");
+                set(&mut env, "VICTORY_CARD_ROOM_FOR_TARGETS_MB", "1024");
+                set(&mut env, "VICTORY_WINDOWS_BAR_MB", "0");
+                set(&mut env, "VICTORY_CARD_WINDOWS_MB", "0");
             }
         }
         "Medium" => {
-            env.insert("VICTORY_TEXTURE_MAX".into(), "1024".into());
-            env.insert("VICTORY_TEXTURE_ROOM_PERCENT".into(), if hw.vram_gb <= 10 { "78" } else { "90" }.into());
-            env.insert("VICTORY_TEXTURE_KEEP_PERCENT".into(), if hw.vram_gb <= 10 { "65" } else { "80" }.into());
-            env.insert("VICTORY_CARD_BUFFERS_MB".into(), if hw.vram_gb <= 10 { "512" } else { "1024" }.into());
-            env.insert("VICTORY_CARD_WINDOWS_MB".into(), if hw.vram_gb <= 10 { "0" } else { "768" }.into());
-            env.insert("VICTORY_CARD_WINDOWS_PERCENT".into(), "70".into());
-            env.insert("VICTORY_CARD_ROOM_FOR_TARGETS_MB".into(), if hw.vram_gb <= 10 { "1024" } else { "1280" }.into());
-            if hw.vram_gb <= 10 {
-                env.insert("VICTORY_WINDOWS_BAR_MB".into(), "0".into());
+            set(&mut env, "VICTORY_TEXTURE_MAX", "1024");
+            set(&mut env, "VICTORY_TEXTURE_ROOM_PERCENT", if small_card { "78" } else { "90" });
+            set(&mut env, "VICTORY_TEXTURE_KEEP_PERCENT", if small_card { "65" } else { "80" });
+            set(&mut env, "VICTORY_CARD_BUFFERS_MB", if small_card { "512" } else { "1024" });
+            set(&mut env, "VICTORY_CARD_WINDOWS_MB", if small_card { "0" } else { "768" });
+            set(&mut env, "VICTORY_CARD_WINDOWS_PERCENT", "70");
+            set(&mut env, "VICTORY_CARD_ROOM_FOR_TARGETS_MB", if small_card { "1024" } else { "1280" });
+            if small_card {
+                set(&mut env, "VICTORY_WINDOWS_BAR_MB", "0");
             }
         }
         _ => {
-            // Tuned RX 6600 / 8 GB Low tier: monotonic keep(74) < room(90) lets idle
-            // textures evict earlier and continuously recycle pool slots for fresh
-            // trees/NPC faces/walls without deadlocking below the Series S baseline.
-            env.insert("VICTORY_TEXTURE_MAX".into(), "1024".into());
-            env.insert("VICTORY_TEXTURE_KEEP_PERCENT".into(), "65".into());
-            env.insert("VICTORY_TEXTURE_ROOM_PERCENT".into(), "78".into());
-            env.insert("VICTORY_TEXTURE_STAGE_MB".into(), "64".into());
-            env.insert("VICTORY_CARD_BUFFERS_MIN_KB".into(), "128".into());
-            env.insert("VICTORY_CARD_BUFFERS_MB".into(), "512".into());
-            env.insert("VICTORY_CARD_ROOM_FOR_TARGETS_MB".into(), "1024".into());
-            env.insert("VICTORY_SEGMENT_TIGHT".into(), "80".into());
-            env.insert("VICTORY_WINDOWS_BAR_MB".into(), "0".into());
-            env.insert("VICTORY_CARD_WINDOWS_MB".into(), "0".into());
-            env.insert("VICTORY_CARD_WINDOWS_PERCENT".into(), "65".into());
+            // 8 GB: idle textures leave earlier (keep 65 < room 78) so pool
+            // slots keep turning over.
+            set(&mut env, "VICTORY_TEXTURE_MAX", "1024");
+            set(&mut env, "VICTORY_TEXTURE_KEEP_PERCENT", "65");
+            set(&mut env, "VICTORY_TEXTURE_ROOM_PERCENT", "78");
+            set(&mut env, "VICTORY_TEXTURE_STAGE_MB", "64");
+            set(&mut env, "VICTORY_CARD_BUFFERS_MIN_KB", "128");
+            set(&mut env, "VICTORY_CARD_BUFFERS_MB", "512");
+            set(&mut env, "VICTORY_CARD_ROOM_FOR_TARGETS_MB", "1024");
+            set(&mut env, "VICTORY_SEGMENT_TIGHT", "80");
+            set(&mut env, "VICTORY_WINDOWS_BAR_MB", "0");
+            set(&mut env, "VICTORY_CARD_WINDOWS_MB", "0");
+            set(&mut env, "VICTORY_CARD_WINDOWS_PERCENT", "65");
         }
     }
 
-    // RAM tuning
-    if hw.ram_gb < 24 {
-        env.insert("VICTORY_FILE_PHYSICAL".into(), "1".into());
-        env.insert("VICTORY_WINDOW_IDLE_MS".into(), "2000".into());
-        env.insert("VICTORY_WINDOW_BUDGET_MB".into(), "96".into());
+    // System RAM
+    let big_ram = hw.ram_gb >= 24;
+    if big_ram {
+        set(&mut env, "VICTORY_FILE_PHYSICAL", "0");
+        // Standby cache can push available physical memory low with plenty of
+        // commit left: use the physical-only line so the sweep does not wipe pools.
+        set(&mut env, "VICTORY_PRESSURE_PHYSICAL", "1");
+        set(&mut env, "VICTORY_WINDOW_IDLE_MS", "6000");
+        set(&mut env, "VICTORY_WINDOW_BUDGET_MB", "512");
     } else {
-        env.insert("VICTORY_FILE_PHYSICAL".into(), "0".into());
-        // On 24-32+ GB hosts, Windows standby cache + locked working set can
-        // push `ullAvailPhys` below 3 GiB even with 15+ GiB free commit; use
-        // the 1.5/2.5 GiB physical-only line so sweep doesn't falsely wipe pools.
-        env.insert("VICTORY_PRESSURE_PHYSICAL".into(), "1".into());
-        env.insert("VICTORY_WINDOW_IDLE_MS".into(), "6000".into());
-        env.insert("VICTORY_WINDOW_BUDGET_MB".into(), "512".into());
+        set(&mut env, "VICTORY_FILE_PHYSICAL", "1");
+        set(&mut env, "VICTORY_WINDOW_IDLE_MS", "2000");
+        set(&mut env, "VICTORY_WINDOW_BUDGET_MB", "96");
     }
-
-    env.insert("VICTORY_LIST_IDLE_MOST".into(), if hw.ram_gb >= 24 { "512" } else { "384" }.into());
-    env.insert("VICTORY_LIST_IDLE_TRIM_S".into(), "30".into());
-    env.insert("VICTORY_LATE_WAIT_LISTS".into(), "384".into());
-    env.insert("VICTORY_SNAPSHOT_POOL".into(), "24".into());
-    env.insert("VICTORY_STAGING_MAX_MB".into(), "96".into());
-    env.insert("VICTORY_STAGING_IDLE_MS".into(), "1000".into());
-    env.insert("VICTORY_CARD_WINDOW_IDLE_MS".into(), "30000".into());
-    env.insert("VICTORY_READ_KEEP_MB".into(), "8".into());
-    env.insert("VICTORY_SEND_SPARE_MB".into(), if hw.ram_gb >= 24 { "512" } else { "128" }.into());
-    env.insert("VICTORY_SCRATCH_SPARE_MB".into(), "128".into());
-    // Wave 7: indexed texture due cursor (O(due) instead of O(10,000+) scan) +
-    // wave-uniform structured 16-byte vector loads for by-address memory walks.
-    env.insert("VICTORY_TEXTURE_DUE_CURSOR".into(), "1".into());
-    env.insert("VICTORY_MEMORY_PEEL".into(), "2".into());
-    env.insert("VICTORY_MEMORY_UINT4".into(), "1".into());
-    // Wave 8: RDNA2 GPU shader throughput (vectorized 4-dword raw loads +
-    // plain fmul for legacy_mul to lower VGPR pressure) + hybrid P-core CPU
-    // scheduling (`VICTORY_TITLE_AFFINITY=ignore`, PR #3635).
-    env.insert("VICTORY_SHADER_OPT".into(), "127".into());
-    env.insert("VICTORY_LEGACY_MUL_PLAIN".into(), "1".into());
-    env.insert("VICTORY_TITLE_AFFINITY".into(), "ignore".into());
-    // Note: keep `VICTORY_EARLY_ALL` unset! `host-pipelines.bin` (from `warm --library`)
-    // already loads pipelines on-demand with zero compile stutter (`made=0`), whereas
-    // `VICTORY_EARLY_ALL=1` forces all ~84k D3D12 PSOs into driver memory at startup
-    // (+1.6 GB VRAM / +7 GB RAM on 8 GB GPUs, starving `pool_tex` and thrashing VRAM).
+    set(&mut env, "VICTORY_LIST_IDLE_MOST", if big_ram { "512" } else { "384" });
+    set(&mut env, "VICTORY_LIST_IDLE_TRIM_S", "30");
+    set(&mut env, "VICTORY_LATE_WAIT_LISTS", "384");
+    set(&mut env, "VICTORY_SNAPSHOT_POOL", "24");
+    set(&mut env, "VICTORY_STAGING_MAX_MB", "96");
+    set(&mut env, "VICTORY_STAGING_IDLE_MS", "1000");
+    set(&mut env, "VICTORY_CARD_WINDOW_IDLE_MS", "30000");
+    set(&mut env, "VICTORY_READ_KEEP_MB", "8");
+    set(&mut env, "VICTORY_SEND_SPARE_MB", if big_ram { "512" } else { "128" });
+    set(&mut env, "VICTORY_TEXTURE_DUE_CURSOR", "1");
+    set(&mut env, "VICTORY_MEMORY_PEEL", "2");
+    set(&mut env, "VICTORY_MEMORY_UINT4", "1");
+    set(&mut env, "VICTORY_SHADER_OPT", "127");
+    set(&mut env, "VICTORY_LEGACY_MUL_PLAIN", "1");
+    set(&mut env, "VICTORY_TITLE_AFFINITY", "ignore");
+    // `VICTORY_EARLY_ALL` stays unset: it loads every pipeline at start
+    // (+1.6 GB VRAM, +7 GB RAM on 8 GB cards).
 
     // CPU threads
     let t = hw.threads;
-    env.insert("VICTORY_LANE_CORE".into(), "1".into());
+    set(&mut env, "VICTORY_LANE_CORE", "1");
     if t > 16 {
-        let workers = (t / 4).min(6);
-        env.insert("VICTORY_PIPELINE_WORKERS".into(), workers.to_string());
-        env.insert("VICTORY_THIN_THREADS".into(), "6".into());
-        env.insert("VICTORY_LAND_THREADS".into(), "3".into());
+        set(&mut env, "VICTORY_PIPELINE_WORKERS", &(t / 4).min(6).to_string());
+        set(&mut env, "VICTORY_THIN_THREADS", "6");
+        set(&mut env, "VICTORY_LAND_THREADS", "3");
     } else {
-        env.insert("VICTORY_PIPELINE_WORKERS".into(), "2".into());
-        env.insert("VICTORY_THIN_THREADS".into(), if t >= 16 { "6" } else { "4" }.into());
-        env.insert("VICTORY_LAND_THREADS".into(), if t >= 16 { "3" } else { "2" }.into());
+        set(&mut env, "VICTORY_PIPELINE_WORKERS", "2");
+        set(&mut env, "VICTORY_THIN_THREADS", if t >= 16 { "6" } else { "4" });
+        set(&mut env, "VICTORY_LAND_THREADS", if t >= 16 { "3" } else { "2" });
         if t < 12 {
-            env.insert("VICTORY_JOIN_PARTS".into(), "12".into());
+            set(&mut env, "VICTORY_JOIN_PARTS", "12");
         }
     }
     if t <= 12 {
-        env.insert("VICTORY_HELPER_PRIORITY".into(), "0".into());
-        env.insert("VICTORY_SUBMIT_FRAMES".into(), "1".into());
+        set(&mut env, "VICTORY_HELPER_PRIORITY", "0");
+        set(&mut env, "VICTORY_SUBMIT_FRAMES", "1");
     }
 
-    // Console profile
-    let cp_clean = strip_paren_hint(&s.console);
-    let console_label = if cp_clean == "Series X" { "Series X" } else { "Series S" };
+    // Console profile, resolution and ultrawide. `VICTORY_FSR_4K` (FSR to
+    // 4K output) is on in the base; a Series S profile, a custom size or no
+    // upscaler turn it off.
+    let console_label = if strip_paren_hint(&s.console) == "Series X" { "Series X" } else { "Series S" };
     let console = if console_label == "Series X" { "series-x" } else { "series-s" };
     if console == "series-s" {
-        env.insert("VICTORY_FSR_4K".into(), "0".into());
+        set(&mut env, "VICTORY_FSR_4K", "0");
     }
-
-    // Resolution & Ultrawide
     let natural = if console == "series-x" { "4K" } else { "1080p" };
     let uw_dll = root.join("ultrawide").join("vi-ultrawide.dll");
     let custom_size = if s.ultrawide != "Off" && hw.is_ultrawide && uw_dll.exists() {
         Some(format!("{}x{}", hw.screen_width, hw.screen_height))
-    } else if matches!(s.resolution.as_str(), "1080p" | "1440p" | "4K")
-        && s.resolution != natural
-        && uw_dll.exists()
-    {
-        Some(match s.resolution.as_str() {
-            "4K" => "3840x2160".to_string(),
-            "1440p" => "2560x1440".to_string(),
-            _ => "1920x1080".to_string(),
-        })
+    } else if matches!(s.resolution.as_str(), "1080p" | "1440p" | "4K") && s.resolution != natural && uw_dll.exists() {
+        Some(
+            match s.resolution.as_str() {
+                "4K" => "3840x2160",
+                "1440p" => "2560x1440",
+                _ => "1920x1080",
+            }
+            .to_string(),
+        )
     } else {
         None
     };
-
-    let (res_label, is_custom) = if let Some(sz) = custom_size {
-        env.insert("VICTORY_DISPLAY_MODE".into(), sz.clone());
-        env.insert("VICTORY_ULTRAWIDE_DLL".into(), uw_dll.to_string_lossy().to_string());
-        env.insert("VICTORY_FSR_4K".into(), "0".into());
-        (sz, true)
+    let is_custom = custom_size.is_some();
+    let res_label = if let Some(size) = custom_size {
+        set(&mut env, "VICTORY_DISPLAY_MODE", &size);
+        set(&mut env, "VICTORY_ULTRAWIDE_DLL", &uw_dll.to_string_lossy());
+        set(&mut env, "VICTORY_FSR_4K", "0");
+        size
     } else {
         let dm = if s.resolution == "Auto" {
             if hw.vram_gb >= 16 { "1440p" } else { "1080p" }
@@ -680,25 +676,23 @@ pub fn build_tier_plan(root: &Path, hw: &HardwareInfo, s: &LauncherSettings) -> 
             "720p" => "1280x720",
             _ => "1920x1080",
         };
-        env.insert("VICTORY_DISPLAY_MODE".into(), mode_str.into());
+        set(&mut env, "VICTORY_DISPLAY_MODE", mode_str);
         if matches!(dm, "720p" | "936p") {
-            env.insert("VICTORY_OUTPUT".into(), mode_str.into());
-            (dm.to_string(), false)
+            set(&mut env, "VICTORY_OUTPUT", mode_str);
+            dm.to_string()
         } else {
-            (natural.to_string(), false)
+            natural.to_string()
         }
     };
 
     // Upscaler
+    let newest = matches!(hw.gpu_gen.as_str(), "RDNA4" | "RDNA3");
+    let fsr4_ok = matches!(hw.gpu_gen.as_str(), "RDNA4" | "RDNA3" | "RDNA2");
     let mut up = strip_paren_hint(&s.upscaler);
     if up == "Auto" {
-        up = if matches!(hw.gpu_gen.as_str(), "RDNA4" | "RDNA3") {
-            "FSR 4".into()
-        } else {
-            "FSR 3".into()
-        };
+        up = if newest { "FSR 4" } else { "FSR 3" }.into();
     }
-    if up == "FSR 4" && !matches!(hw.gpu_gen.as_str(), "RDNA4" | "RDNA3" | "RDNA2") {
+    if up == "FSR 4" && !fsr4_ok {
         up = "FSR 3".into();
     }
     let scale_val = match s.upscale_quality.as_str() {
@@ -707,194 +701,162 @@ pub fn build_tier_plan(root: &Path, hw: &HardwareInfo, s: &LauncherSettings) -> 
         _ => None,
     };
     if up == "Off" {
-        env.insert("VICTORY_FSR_4K".into(), "0".into());
-        env.insert("VICTORY_FSR_PC".into(), "0".into());
+        set(&mut env, "VICTORY_FSR_4K", "0");
+        set(&mut env, "VICTORY_FSR_PC", "0");
         if let Some(sv) = scale_val {
-            env.insert("VICTORY_RENDER_SCALE".into(), sv.into());
+            set(&mut env, "VICTORY_RENDER_SCALE", sv);
         }
     } else {
         if up == "FSR 3" {
-            env.insert("VICTORY_FSR_VERSION".into(), "3".into());
+            set(&mut env, "VICTORY_FSR_VERSION", "3");
         }
-        if let Ok(sh) = s.fsr_sharp.trim().parse::<f32>() {
-            if sh.is_finite() && sh > 0.0 {
-                env.insert("VICTORY_FSR_SHARP".into(), s.fsr_sharp.trim().to_string());
-            }
+        if s.fsr_sharp.trim().parse::<f32>().is_ok_and(|sh| sh.is_finite() && sh > 0.0) {
+            set(&mut env, "VICTORY_FSR_SHARP", s.fsr_sharp.trim());
         }
-        if env.get("VICTORY_FSR_4K").map(|v| v.as_str()) != Some("0") {
-            env.insert("VICTORY_FSR_4K".into(), s.upscale_quality.to_lowercase());
+        if env.get("VICTORY_FSR_4K").map(String::as_str) != Some("0") {
+            set(&mut env, "VICTORY_FSR_4K", &s.upscale_quality.to_lowercase());
         } else if console == "series-s" && !is_custom {
             if let Some(sv) = scale_val {
-                env.insert("VICTORY_FFX_SCALE".into(), sv.into());
-                env.insert("VICTORY_RENDER_SCALE".into(), sv.into());
+                set(&mut env, "VICTORY_FFX_SCALE", sv);
+                set(&mut env, "VICTORY_RENDER_SCALE", sv);
             }
         }
     }
 
-    // Frame Generation
+    // Frame generation and pacing
     let mut fg = strip_paren_hint(&s.frame_gen);
     if fg == "Auto" {
-        fg = if matches!(hw.gpu_gen.as_str(), "RDNA4" | "RDNA3") {
-            "FSR 4 FG".into()
-        } else {
-            "FSR 3 FG".into()
-        };
+        fg = if newest { "FSR 4 FG" } else { "FSR 3 FG" }.into();
     }
-    if fg == "FSR 4 FG" && !matches!(hw.gpu_gen.as_str(), "RDNA4" | "RDNA3" | "RDNA2") {
+    if fg == "FSR 4 FG" && !fsr4_ok {
         fg = "FSR 3 FG".into();
     }
     if up == "Off" || is_custom {
         fg = "Off".into();
     }
+    let uncapped = matches!(s.frame_rate.as_str(), "Uncapped (unstable)" | "Uncapped");
+    set(&mut env, "VICTORY_FRAME_INTERVAL_MS", if uncapped { "16.667" } else { "33.333" });
+    set(&mut env, "VICTORY_VSYNC", "0");
+    set(&mut env, "VICTORY_ALLOW_TEARING", "1");
 
-    // Frame pacing
-    match s.frame_rate.as_str() {
-        "Uncapped (unstable)" | "Uncapped" => {
-            env.insert("VICTORY_FRAME_INTERVAL_MS".into(), "16.667".into());
-        }
-        _ => {
-            env.insert("VICTORY_FRAME_INTERVAL_MS".into(), "33.333".into());
-        }
+    // Ray tracing (software); BVH skipping only applies with it off.
+    let rt_on = s.ray_tracing == "Software";
+    if rt_on {
+        set(&mut env, "VICTORY_BVH_BUILDER", "1");
     }
-    env.insert("VICTORY_VSYNC".into(), "0".into());
-    env.insert("VICTORY_ALLOW_TEARING".into(), "1".into());
-    env.insert(
-        "VICTORY_FIDELITYFX_FRAMEGEN".into(),
-        match fg.as_str() {
-            "FSR 3 FG" => "1",
-            "FSR 4 FG" => "4",
-            _ => "0",
-        }
-        .into(),
-    );
 
-    if s.ray_tracing == "Software" {
-        env.insert("VICTORY_BVH_BUILDER".into(), "1".into());
-    } else if s.bvh_skip != "Off" {
-        env.insert("VICTORY_BVH_SKIP".into(), "1".into());
-    }
-    if s.section_256mb != "Off" {
-        env.insert("VICTORY_SECTION_MB".into(), "256".into());
-    }
-    if s.anti_stutter != "Off" {
-        env.insert("VICTORY_DSTORAGE_PRIORITY".into(), "-1".into());
-        if hw.ram_gb >= 24 {
-            env.insert("VICTORY_KEEP_RAM_GB".into(), "12".into());
-        }
-    }
-    if s.gpu_profile == "On" {
-        env.insert("VICTORY_CARD_SPANS".into(), "1".into());
-    }
-    env.insert(
-        "VICTORY_SCOPED_BARRIERS".into(),
-        if s.scoped_barriers == "Off" { "0" } else { "1" }.into(),
-    );
-    if s.heap_recheck == "Off" {
-        env.insert("VICTORY_HEAP_RECHECK".into(), "0".into());
-    }
-    env.insert(
-        "VICTORY_WINDOW_MODE".into(),
-        if s.window == "Borderless" { "borderless" } else { "windowed" }.into(),
-    );
+    set(&mut env, "VICTORY_WINDOW_MODE", if s.window == "Borderless" { "borderless" } else { "windowed" });
     if s.mouse == "Off" {
-        env.insert("VICTORY_KBM_PC".into(), "0".into());
-    } else if let Ok(ms) = s.mouse_sens.trim().parse::<f32>() {
-        if ms.is_finite() && ms > 0.0 {
-            env.insert("VICTORY_MOUSE_SENS".into(), s.mouse_sens.trim().to_string());
-        }
+        set(&mut env, "VICTORY_KBM_PC", "0");
+    } else if s.mouse_sens.trim().parse::<f32>().is_ok_and(|ms| ms.is_finite() && ms > 0.0) {
+        set(&mut env, "VICTORY_MOUSE_SENS", s.mouse_sens.trim());
     }
     if s.overlay == "Off" {
-        env.insert("VICTORY_PANEL".into(), "0".into());
+        set(&mut env, "VICTORY_PANEL", "0");
     }
     if s.skip_intro == "On" {
-        env.insert("VICTORY_SKIP_INTRO".into(), "1".into());
+        set(&mut env, "VICTORY_SKIP_INTRO", "1");
     }
     if s.prompts == "PC Keys" {
-        env.insert("VICTORY_PROMPTS".into(), "keys".into());
+        set(&mut env, "VICTORY_PROMPTS", "keys");
     }
 
-    // Engine switches (PR #3817)
+    // World detail
     if let Some(sh) = match_prefix_value(&s.shadows, &["1024", "1280", "1536", "2048"]) {
-        env.insert("VICTORY_LOW_SHADOWS".into(), sh.into());
+        set(&mut env, "VICTORY_LOW_SHADOWS", sh);
     }
     if let Some(lod) = match_prefix_value(&s.lod_scale, &["0.75", "0.5", "0.35"]) {
-        env.insert("VICTORY_LOD_SCALE".into(), lod.into());
+        set(&mut env, "VICTORY_LOD_SCALE", lod);
     }
     if let Some(sc) = match_prefix_value(&s.small_cull, &["1.5", "2.0", "3.0"]) {
-        env.insert("VICTORY_SMALL_CULL".into(), sc.into());
+        set(&mut env, "VICTORY_SMALL_CULL", sc);
     }
     if let Some(vl) = match_prefix_value(&s.vehicle_lod_bias, &["0.5", "1.0"]) {
-        env.insert("VICTORY_VEHICLE_LOD_BIAS".into(), vl.into());
+        set(&mut env, "VICTORY_VEHICLE_LOD_BIAS", vl);
     }
 
-    // Selective Near Culling & Shadow Budget (Dark3581/VIctory-Near, byte-verified build 1.0.2.1)
-    match s.near_mode.as_str() {
-        "Smart" => {
-            env.insert("VICTORY_NEAR_LAMPS".into(), "4".into());
-            env.insert("VICTORY_NEAR_SUN".into(), "100".into());
-            env.insert("VICTORY_NEAR_BEHIND".into(), "1".into());
-            env.insert("VICTORY_NEAR_FAST".into(), "1".into());
-            env.insert("VICTORY_NEAR_AHEAD".into(), "1".into());
-        }
-        "Balanced" => {
-            // Wave 16 city draw-call trim: tighten lamp shadow casters (4->2),
-            // sun shadow reach (100->75m), and far LOD (0.5->0.35) without
-            // clipping aerial city, ocean, or breaking prop LOD hierarchies.
-            env.insert("VICTORY_NEAR_LAMPS".into(), "2".into());
-            env.insert("VICTORY_NEAR_SUN".into(), "75".into());
-            env.insert("VICTORY_NEAR_BEHIND".into(), "1".into());
-            env.insert("VICTORY_NEAR_FAST".into(), "1".into());
-            env.insert("VICTORY_NEAR_AHEAD".into(), "1".into());
-            env.insert("VICTORY_NEAR_FAR".into(), "0.35".into());
-            env.remove("VICTORY_LOD_SCALE");
-        }
-        "Aggressive" => {
-            env.insert("VICTORY_NEAR_LAMPS".into(), "4".into());
-            env.insert("VICTORY_NEAR_SUN".into(), "100".into());
-            env.insert("VICTORY_NEAR_BEHIND".into(), "1".into());
-            env.insert("VICTORY_NEAR_FAST".into(), "1".into());
-            env.insert("VICTORY_NEAR_AHEAD".into(), "1".into());
-            env.insert("VICTORY_NEAR_CAP".into(), "150".into());
-            env.insert("VICTORY_NEAR_WATER".into(), "300".into());
-            env.insert("VICTORY_NEAR_ROADS".into(), "0.6".into());
-            env.insert("VICTORY_NEAR_DISTANCE".into(), "0.4".into());
-            env.insert("VICTORY_NEAR_FAR".into(), "0.02".into());
-            env.remove("VICTORY_LOD_SCALE");
-        }
-        _ => {}
+    // Near culling and shadow budget (byte-checked on build 1.0.2.1)
+    let near: &[(&str, &str)] = match s.near_mode.as_str() {
+        "Smart" => &[
+            ("VICTORY_NEAR_LAMPS", "4"),
+            ("VICTORY_NEAR_SUN", "100"),
+            ("VICTORY_NEAR_BEHIND", "1"),
+            ("VICTORY_NEAR_FAST", "1"),
+            ("VICTORY_NEAR_AHEAD", "1"),
+        ],
+        "Balanced" => &[
+            ("VICTORY_NEAR_LAMPS", "2"),
+            ("VICTORY_NEAR_SUN", "75"),
+            ("VICTORY_NEAR_BEHIND", "1"),
+            ("VICTORY_NEAR_FAST", "1"),
+            ("VICTORY_NEAR_AHEAD", "1"),
+            ("VICTORY_NEAR_FAR", "0.35"),
+        ],
+        "Aggressive" => &[
+            ("VICTORY_NEAR_LAMPS", "4"),
+            ("VICTORY_NEAR_SUN", "100"),
+            ("VICTORY_NEAR_BEHIND", "1"),
+            ("VICTORY_NEAR_FAST", "1"),
+            ("VICTORY_NEAR_AHEAD", "1"),
+            ("VICTORY_NEAR_CAP", "150"),
+            ("VICTORY_NEAR_WATER", "300"),
+            ("VICTORY_NEAR_ROADS", "0.6"),
+            ("VICTORY_NEAR_DISTANCE", "0.4"),
+            ("VICTORY_NEAR_FAR", "0.02"),
+        ],
+        _ => &[],
+    };
+    for (k, v) in near {
+        set(&mut env, k, v);
+    }
+    if matches!(s.near_mode.as_str(), "Balanced" | "Aggressive") {
+        env.remove("VICTORY_LOD_SCALE");
     }
 
     // Performance mode
     if s.performance == "On" {
-        env.insert("VICTORY_TEXTURE_MAX".into(), "512".into());
-        env.insert("VICTORY_FSR_4K".into(), "0".into());
-        env.insert("VICTORY_STAGING_MAX_MB".into(), "96".into());
-        env.insert("VICTORY_READ_KEEP_MB".into(), "8".into());
-        env.insert("VICTORY_WINDOWS_BAR_MB".into(), "0".into());
-        env.insert("VICTORY_CARD_WINDOWS_MB".into(), "0".into());
+        set(&mut env, "VICTORY_TEXTURE_MAX", "512");
+        set(&mut env, "VICTORY_FSR_4K", "0");
+        set(&mut env, "VICTORY_STAGING_MAX_MB", "96");
+        set(&mut env, "VICTORY_READ_KEEP_MB", "8");
+        set(&mut env, "VICTORY_WINDOWS_BAR_MB", "0");
+        set(&mut env, "VICTORY_CARD_WINDOWS_MB", "0");
         if quality == "Low" {
-            env.insert("VICTORY_TEXTURE_ROOM_PERCENT".into(), "56".into());
-            env.insert("VICTORY_TEXTURE_KEEP_PERCENT".into(), "45".into());
-            env.insert("VICTORY_CARD_BUFFERS_MB".into(), "512".into());
-            env.insert("VICTORY_SEGMENT_TIGHT".into(), "78".into());
+            set(&mut env, "VICTORY_TEXTURE_ROOM_PERCENT", "56");
+            set(&mut env, "VICTORY_TEXTURE_KEEP_PERCENT", "45");
+            set(&mut env, "VICTORY_CARD_BUFFERS_MB", "512");
+            set(&mut env, "VICTORY_SEGMENT_TIGHT", "78");
         }
         if console == "series-x" && up != "Off" {
             fg = "Off".into();
-            env.insert("VICTORY_FIDELITYFX_FRAMEGEN".into(), "0".into());
+        }
+    }
+    set(
+        &mut env,
+        "VICTORY_FIDELITYFX_FRAMEGEN",
+        match fg.as_str() {
+            "FSR 3 FG" => "1",
+            "FSR 4 FG" => "4",
+            _ => "0",
+        },
+    );
+
+    // Catalog switches
+    for flag in &cat.flags {
+        if !s.is_on(&flag.id) || (flag.id == "bvh_skip" && rt_on) {
+            continue;
+        }
+        for (k, v) in &flag.env {
+            set(&mut env, k, v);
+        }
+        if flag.id == "anti_stutter" && big_ram {
+            set(&mut env, "VICTORY_KEEP_RAM_GB", "12");
         }
     }
 
-    // Extra switches (KEY=VAL; KEY2=VAL2)
-    for part in s.extra.split(';') {
-        let p = part.trim();
-        if let Some((k, v)) = p.split_once('=') {
-            let key = k.trim();
-            if (key.starts_with("VICTORY_") || key.starts_with("MIMALLOC_"))
-                && key.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
-            {
-                env.insert(key.to_string(), v.trim().to_string());
-            }
-        }
+    // Extra (KEY=VAL; KEY2=VAL2), last
+    for (key, value) in parse_extra(&s.extra) {
+        env.insert(key, value);
     }
 
     let upscaler_resolved = if is_custom {
@@ -904,9 +866,8 @@ pub fn build_tier_plan(root: &Path, hw: &HardwareInfo, s: &LauncherSettings) -> 
     } else {
         format!("{up} {}", s.upscale_quality)
     };
-
     let mut parts = vec![
-        format!("{quality} ({}px)", env.get("VICTORY_TEXTURE_MAX").map(|s| s.as_str()).unwrap_or("1024")),
+        format!("{quality} ({}px)", env.get("VICTORY_TEXTURE_MAX").map(String::as_str).unwrap_or("1024")),
         format!("{res_label} {console_label}"),
         upscaler_resolved.clone(),
     ];
@@ -932,12 +893,85 @@ pub fn build_tier_plan(root: &Path, hw: &HardwareInfo, s: &LauncherSettings) -> 
     }
 }
 
+/// The well-formed `VICTORY_*` / `MIMALLOC_*` pairs of an `Extra=` value.
+pub fn parse_extra(extra: &str) -> Vec<(String, String)> {
+    extra
+        .split(';')
+        .filter_map(|part| part.trim().split_once('='))
+        .map(|(k, v)| (k.trim().to_string(), v.trim().to_string()))
+        .filter(|(k, _)| {
+            (k.starts_with("VICTORY_") || k.starts_with("MIMALLOC_"))
+                && k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+        })
+        .collect()
+}
+
 fn match_prefix_value<'a>(input: &str, allowed: &[&'a str]) -> Option<&'a str> {
     let trimmed = input.trim();
-    for val in allowed {
-        if trimmed.starts_with(val) {
-            return Some(val);
+    allowed.iter().copied().find(|val| trimmed.starts_with(val))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn catalog_parses_and_ids_are_unique() {
+        let cat = catalog();
+        let mut ids: Vec<&str> = cat.flags.iter().map(|f| f.id.as_str()).collect();
+        let n = ids.len();
+        ids.sort();
+        ids.dedup();
+        assert_eq!(ids.len(), n, "duplicate switch id");
+        for f in &cat.flags {
+            assert!(cat.categories.contains(&f.category), "{}: unknown category", f.id);
+            assert!(
+                ["rec", "base", "exp", "flat", "risk", "diag"].contains(&f.status.as_str()),
+                "{}: unknown status",
+                f.id
+            );
+            assert!(!f.env.is_empty(), "{}: sets nothing", f.id);
+            for t in [&f.pt, &f.en] {
+                assert!(!t.name.is_empty() && !t.does.is_empty(), "{}: missing text", f.id);
+            }
         }
     }
-    None
+
+    #[test]
+    fn extra_moves_into_switches() {
+        let ini = "Extra=VICTORY_RAYMISS_KEEP=1;VICTORY_HEAP_TWIN=1;VICTORY_TAKE_BLOCKS=1;\
+                   VICTORY_STREAM_BOUND=1;VICTORY_WINDOW_TAILS=1;VICTORY_MAP_ONCE=1";
+        let s = parse_ini(ini);
+        assert!(s.is_on("heap_twin"));
+        assert!(s.is_on("take_blocks"));
+        // WINDOW_KB comes from the base, so the switch is whole.
+        assert!(s.is_on("stream_bound"));
+        // Only one of the pack's five: it stays in Extra.
+        assert_eq!(s.extra, "VICTORY_RAYMISS_KEEP=1;VICTORY_MAP_ONCE=1");
+    }
+
+    #[test]
+    fn legacy_keys_and_switches_line() {
+        let old = parse_ini("BvhSkip=Off\nHeapRecheck=On\nScopedBarriers=Off\n");
+        assert!(!old.is_on("bvh_skip"));
+        assert!(!old.is_on("skip_heap_recheck"));
+        assert!(!old.is_on("scoped_barriers"));
+        assert!(old.is_on("take_blocks"), "defaults stay");
+
+        let new = parse_ini("Switches=heap_twin\nBvhSkip=On\n");
+        assert!(new.is_on("heap_twin"));
+        assert!(!new.is_on("bvh_skip"), "Switches= wins over the old keys");
+        assert!(!new.is_on("take_blocks"));
+    }
+
+    #[test]
+    fn ini_round_trips() {
+        let mut s = LauncherSettings::default();
+        s.switches.insert("heap_twin".into(), true);
+        s.switches.insert("bvh_skip".into(), false);
+        s.extra = "VICTORY_X=1".into();
+        let back = parse_ini(&render_ini(&s));
+        assert_eq!(back.switches, s.switches);
+        assert_eq!(back.extra, s.extra);
+    }
 }

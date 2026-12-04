@@ -50,10 +50,10 @@ pub fn detect_hardware() -> HardwareInfo {
     let gpu_gen = detect_rdna_gen(&gpu).to_string();
     let mut warnings = Vec::new();
     if vram_gb == 0 {
-        warnings.push("VRAM nao detectada no registro; Auto usara Low");
+        warnings.push("vram_unknown");
     }
     if gpu_gen == "Unknown" {
-        warnings.push("GPU AMD RX 6000+ nao reconhecida");
+        warnings.push("gpu_unknown");
     }
 
     let (os_name, os_build) = read_windows_version();

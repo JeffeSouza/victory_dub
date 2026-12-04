@@ -1,0 +1,527 @@
+{
+  "version": 1,
+  "categories": ["perf", "mem", "cpu", "shader", "visual", "diag"],
+  "flags": [
+    {
+      "id": "take_blocks",
+      "category": "perf",
+      "status": "rec",
+      "default": true,
+      "env": { "VICTORY_TAKE_BLOCKS": "1" },
+      "impacts": ["fps_up"],
+      "source": "VIctory-Hydra",
+      "pt": {
+        "name": "Tomar blocos de uma vez",
+        "does": "Pega de uma vez os blocos de memória que o título pede, em vez de um a um.",
+        "measured": "Junto com \"Juntar envios do título\": tempo da placa 4–7 ms menor por frame em todas as faixas de draws (8k: 49 → 42 ms; 9k+: 57 → 53 ms); quadros acima de 100 ms 132 → 82.",
+        "note": "origem: VIctory-Hydra"
+      },
+      "en": {
+        "name": "Take blocks at once",
+        "does": "Takes the memory blocks the title asks for at once, not one by one.",
+        "measured": "With \"Merge title submits\": card time 4–7 ms lower per frame in every draw bin (8k: 49 → 42 ms; 9k+: 57 → 53 ms); frames over 100 ms 132 → 82.",
+        "note": "from: VIctory-Hydra"
+      }
+    },
+    {
+      "id": "submit_merge",
+      "category": "perf",
+      "status": "rec",
+      "default": true,
+      "env": { "VICTORY_TITLE_SUBMIT_MERGE": "1" },
+      "impacts": ["fps_up"],
+      "source": "VIctory-Hydra",
+      "pt": {
+        "name": "Juntar envios do título",
+        "does": "Junta os envios de comandos do título antes de chegarem à placa.",
+        "measured": "Medida junto com \"Tomar blocos de uma vez\" (acima). O patch só se aplica à build 1.0.2.1 do jogo (bytes comparados); em outra build não faz nada.",
+        "note": "origem: VIctory-Hydra · requer build 1.0.2.1"
+      },
+      "en": {
+        "name": "Merge title submits",
+        "does": "Merges the title's command submits before they reach the card.",
+        "measured": "Measured together with \"Take blocks at once\" (above). The patch only applies to game build 1.0.2.1 (bytes compared); on any other build it does nothing.",
+        "note": "from: VIctory-Hydra · needs build 1.0.2.1"
+      }
+    },
+    {
+      "id": "submit_pack",
+      "category": "perf",
+      "status": "rec",
+      "default": true,
+      "env": {
+        "VICTORY_TITLE_PRIORITY_MAX": "0",
+        "VICTORY_MAP_ONCE": "1",
+        "VICTORY_ROOT_WINDOW_SPAN": "1",
+        "VICTORY_GUARD_REST": "500",
+        "VICTORY_PIPELINE_WAIT_MS": "100"
+      },
+      "impacts": ["fps_up", "stability"],
+      "pt": {
+        "name": "Pacote de envio (5 flags)",
+        "does": "Cinco ajustes de prioridade, mapeamento e espera medidos juntos; ligam e desligam como um grupo.",
+        "measured": "Contra três sessões sem eles: áreas médias com mediana 5–8 ms menor e p95 10–20 ms menor por faixa; distância entre frame e GPU de 10–15 para 3–6 ms. Cidade pesada (9k+) igual: lá a placa é o limite. O efeito de cada flag sozinha não foi medido.",
+        "note": "medidas em conjunto"
+      },
+      "en": {
+        "name": "Submit pack (5 flags)",
+        "does": "Five priority, mapping and wait tweaks measured together; they go on and off as a group.",
+        "measured": "Against three sessions without them: medium areas 5–8 ms lower median and 10–20 ms lower p95 per bin; gap between frame and GPU time from 10–15 to 3–6 ms. Heavy city (9k+) unchanged: the card is the limit there. Each flag's own effect is not measured.",
+        "note": "measured together"
+      }
+    },
+    {
+      "id": "heap_twin",
+      "category": "perf",
+      "status": "exp",
+      "default": false,
+      "env": { "VICTORY_HEAP_TWIN": "1" },
+      "impacts": ["fps_up", "vram_up"],
+      "source": "Darner",
+      "pt": {
+        "name": "Heap gêmeo",
+        "does": "Mantém uma cópia do heap gráfico do título na memória da placa.",
+        "measured": "2–3 ms a menos de GPU por frame, ao custo de ~174 MB de VRAM. Só age na build do jogo cujo hash confere.",
+        "note": "origem: Darner · requer ReBAR"
+      },
+      "en": {
+        "name": "Heap twin",
+        "does": "Keeps a copy of the title's graphics heap in card memory.",
+        "measured": "2–3 ms less GPU time per frame for ~174 MB more VRAM. Only acts on the game build whose hash it checks.",
+        "note": "from: Darner · needs ReBAR"
+      }
+    },
+    {
+      "id": "bvh_skip",
+      "category": "perf",
+      "status": "base",
+      "default": true,
+      "env": { "VICTORY_BVH_SKIP": "1" },
+      "impacts": ["fps_up"],
+      "pt": {
+        "name": "Pular montagem de BVH",
+        "does": "Com o ray tracing desligado, não monta as estruturas de raio que o título pede.",
+        "measured": "Padrão herdado; não medido isoladamente neste fork. Ignorada quando o ray tracing por software está ligado.",
+        "note": "padrão herdado"
+      },
+      "en": {
+        "name": "Skip BVH builds",
+        "does": "With ray tracing off, does not build the ray structures the title asks for.",
+        "measured": "Inherited default; not measured on its own in this fork. Ignored when software ray tracing is on.",
+        "note": "inherited default"
+      }
+    },
+    {
+      "id": "skip_heap_recheck",
+      "category": "perf",
+      "status": "base",
+      "default": true,
+      "env": { "VICTORY_HEAP_RECHECK": "0" },
+      "impacts": ["fps_up"],
+      "pt": {
+        "name": "Sem rechecagem de texturas",
+        "does": "Texturas escolhidas por índice não são olhadas de novo depois do upload.",
+        "measured": "Padrão herdado; não medido isoladamente neste fork.",
+        "note": "padrão herdado"
+      },
+      "en": {
+        "name": "No texture recheck",
+        "does": "Textures picked by index are not looked at again after their upload.",
+        "measured": "Inherited default; not measured on its own in this fork.",
+        "note": "inherited default"
+      }
+    },
+    {
+      "id": "stream_bound",
+      "category": "mem",
+      "status": "rec",
+      "default": true,
+      "env": {
+        "VICTORY_STREAM_BOUND": "1",
+        "VICTORY_WINDOW_TAILS": "1",
+        "VICTORY_WINDOW_KB": "512"
+      },
+      "impacts": ["vram_down", "stability"],
+      "pt": {
+        "name": "Streaming com limite",
+        "does": "Limita o que o streaming deixa na memória da placa, com janelas cortadas no fim (grade de 512 KB).",
+        "measured": "Com \"Texturas por turno\": VRAM mediana 7.257 → 6.827 MB (dentro do orçamento de ~6.890 MB pela primeira vez), memória compartilhada 5.810 → 4.670 MB, quadros acima de 100 ms 29 → 25 por minuto. Tempo de frame igual em todas as faixas.",
+        "note": "ganho de memória e estabilidade, não de FPS"
+      },
+      "en": {
+        "name": "Bounded streaming",
+        "does": "Bounds what streaming keeps in card memory, with windows cut at their tail (512 KB grid).",
+        "measured": "With \"Textures per turn\": card memory median 7,257 → 6,827 MB (inside the ~6,890 MB budget for the first time), shared memory 5,810 → 4,670 MB, frames over 100 ms 29 → 25 a minute. Frame time unchanged in every bin.",
+        "note": "a memory and stability gain, not FPS"
+      }
+    },
+    {
+      "id": "texture_turns",
+      "category": "mem",
+      "status": "rec",
+      "default": true,
+      "env": {
+        "VICTORY_TEXTURE_TURN_MAX": "64",
+        "VICTORY_TEXTURE_BLIND_ONCE": "1"
+      },
+      "impacts": ["vram_down", "stability"],
+      "source": "Vilocity / Foxhound",
+      "pt": {
+        "name": "Texturas por turno",
+        "does": "No máximo 64 texturas tratadas por turno, e cada textura recebe o hash às cegas só uma vez por frame.",
+        "measured": "Medida junto com \"Streaming com limite\" (acima).",
+        "note": "origem: Vilocity, Foxhound"
+      },
+      "en": {
+        "name": "Textures per turn",
+        "does": "At most 64 textures handled per turn, and each texture is hashed blind only once a frame.",
+        "measured": "Measured together with \"Bounded streaming\" (above).",
+        "note": "from: Vilocity, Foxhound"
+      }
+    },
+    {
+      "id": "section_256mb",
+      "category": "mem",
+      "status": "base",
+      "default": true,
+      "env": { "VICTORY_SECTION_MB": "256" },
+      "impacts": ["stability"],
+      "pt": {
+        "name": "Seções de 256 MB",
+        "does": "Limita a 256 MB as seções de memória do título que recebem views.",
+        "measured": "Padrão herdado; não medido isoladamente neste fork.",
+        "note": "padrão herdado"
+      },
+      "en": {
+        "name": "256 MB sections",
+        "does": "Caps the title memory sections that get views at 256 MB.",
+        "measured": "Inherited default; not measured on its own in this fork.",
+        "note": "inherited default"
+      }
+    },
+    {
+      "id": "staging_bar",
+      "category": "mem",
+      "status": "exp",
+      "default": false,
+      "env": { "VICTORY_STAGING_BAR": "1" },
+      "impacts": ["vram_up"],
+      "pt": {
+        "name": "Staging na BAR",
+        "does": "Os blocos de staging ficam na memória da placa visível pela CPU (ReBAR), em vez da RAM.",
+        "measured": "Não medido isoladamente neste fork.",
+        "note": "requer ReBAR"
+      },
+      "en": {
+        "name": "Staging in BAR",
+        "does": "Staging blocks live in CPU-visible card memory (ReBAR) instead of system RAM.",
+        "measured": "Not measured on its own in this fork.",
+        "note": "needs ReBAR"
+      }
+    },
+    {
+      "id": "anti_stutter",
+      "category": "cpu",
+      "status": "base",
+      "default": true,
+      "env": { "VICTORY_DSTORAGE_PRIORITY": "-1" },
+      "impacts": ["stability"],
+      "pt": {
+        "name": "Streaming em prioridade baixa",
+        "does": "Os workers de DirectStorage rodam abaixo do normal, deixando os núcleos P para o render. Com 24 GB de RAM ou mais, também reserva 12 GB de working set.",
+        "measured": "Padrão herdado; não medido isoladamente neste fork.",
+        "note": "padrão herdado"
+      },
+      "en": {
+        "name": "Low-priority streaming",
+        "does": "DirectStorage workers run below normal priority, leaving P-cores to rendering. With 24 GB of RAM or more, it also keeps a 12 GB working set.",
+        "measured": "Inherited default; not measured on its own in this fork.",
+        "note": "inherited default"
+      }
+    },
+    {
+      "id": "fast_publish",
+      "category": "cpu",
+      "status": "flat",
+      "default": false,
+      "env": { "VICTORY_FAST_PUBLISH": "1" },
+      "impacts": ["neutral"],
+      "source": "Darner PR #314",
+      "pt": {
+        "name": "Publicação sem trava",
+        "does": "Marca os blocos de um pedido como limpos sem pegar a trava dos guardas.",
+        "measured": "A/B a cada 20 s, 6 minutos: mediana dentro de −2,8..+3,6 ms por faixa (9k+: 70,2 desl., 69,5 lig.); a espera da trava não caiu.",
+        "note": "origem: Darner PR #314"
+      },
+      "en": {
+        "name": "Lock-free publish",
+        "does": "Marks a request's blocks clean without taking the guards' lock.",
+        "measured": "A/B every 20 s, 6 minutes: median within −2.8..+3.6 ms per bin (9k+: 70.2 off, 69.5 on); the lock wait did not drop.",
+        "note": "from: Darner PR #314"
+      }
+    },
+    {
+      "id": "hybrid_offload",
+      "category": "cpu",
+      "status": "flat",
+      "default": false,
+      "env": { "VICTORY_HYBRID_OFFLOAD": "1" },
+      "impacts": ["neutral"],
+      "source": "Andreww2009",
+      "pt": {
+        "name": "Threads de fundo nos núcleos E",
+        "does": "Manda threads de fundo (pipelines, DirectStorage, uploads) para os núcleos lentos de CPUs híbridas.",
+        "measured": "A/B 14,5 minutos: mediana dentro de −2,2..+1,3 ms em todas as faixas; a espera da trava dobrou sem chegar ao frame.",
+        "note": "origem: Andreww2009 · só CPUs híbridas"
+      },
+      "en": {
+        "name": "Background threads on E-cores",
+        "does": "Sends background threads (pipelines, DirectStorage, uploads) to the slow cores of hybrid CPUs.",
+        "measured": "A/B 14.5 minutes: median within −2.2..+1.3 ms in every bin; the lock wait doubled without reaching the frame.",
+        "note": "from: Andreww2009 · hybrid CPUs only"
+      }
+    },
+    {
+      "id": "find_index",
+      "category": "cpu",
+      "status": "flat",
+      "default": false,
+      "env": { "VICTORY_FIND_INDEX": "1" },
+      "impacts": ["neutral"],
+      "source": "Darner PR #228",
+      "pt": {
+        "name": "Índice de buffers",
+        "does": "Acha qual buffer guarda um intervalo por um índice ordenado, em vez de percorrer até 64 buffers.",
+        "measured": "A/B 6,4 minutos: mediana dentro de −1,1..+0,3 ms a partir de 4k draws (9k+: 70,3 desl., 69,9 lig.).",
+        "note": "origem: Darner PR #228"
+      },
+      "en": {
+        "name": "Buffer index",
+        "does": "Finds which buffer holds a range through a sorted index instead of walking up to 64 buffers.",
+        "measured": "A/B 6.4 minutes: median within −1.1..+0.3 ms from 4k draws up (9k+: 70.3 off, 69.9 on).",
+        "note": "from: Darner PR #228"
+      }
+    },
+    {
+      "id": "narrow_barrier",
+      "category": "shader",
+      "status": "flat",
+      "default": false,
+      "env": { "VICTORY_NARROW_BARRIER": "1" },
+      "impacts": ["neutral", "recompile"],
+      "source": "Vesper",
+      "pt": {
+        "name": "Barreiras estreitas",
+        "does": "Cada barreira de grupo dos shaders leva só a cerca que aquele ponto precisa.",
+        "measured": "Nos 17 compute shaders mais pesados, o driver do RX 6600 gerou o mesmo ISA: ele já remove as cercas desnecessárias. Pode ajudar outras placas.",
+        "note": "origem: Vesper · recompila shaders"
+      },
+      "en": {
+        "name": "Narrow barriers",
+        "does": "Each shader group barrier gets only the fence its place needs.",
+        "measured": "On the 17 hottest compute shaders, the RX 6600 driver gave the same ISA: it already drops unneeded fences. May help other cards.",
+        "note": "from: Vesper · recompiles shaders"
+      }
+    },
+    {
+      "id": "rdna_wave32",
+      "category": "shader",
+      "status": "flat",
+      "default": false,
+      "env": { "VICTORY_RDNA_WAVE32": "1" },
+      "impacts": ["neutral", "recompile"],
+      "source": "Vesper",
+      "pt": {
+        "name": "Wave32 em RDNA",
+        "does": "Roda em wave32 os compute shaders wave64 do console cujo código entre lanes fica dentro de metades de 32.",
+        "measured": "Não mudou nenhum dos 17 compute shaders mais pesados: os que pedem wave64 cruzam as metades. Pode ajudar outros títulos ou placas.",
+        "note": "origem: Vesper · recompila shaders"
+      },
+      "en": {
+        "name": "Wave32 on RDNA",
+        "does": "Runs as wave32 the console wave64 compute shaders whose cross-lane code stays inside 32-lane halves.",
+        "measured": "Changed none of the 17 hottest compute shaders: those that ask for wave64 cross the halves. May help other titles or cards.",
+        "note": "from: Vesper · recompiles shaders"
+      }
+    },
+    {
+      "id": "scoped_barriers",
+      "category": "visual",
+      "status": "risk",
+      "default": false,
+      "env": { "VICTORY_SCOPED_BARRIERS": "1" },
+      "impacts": ["visual_risk"],
+      "pt": {
+        "name": "Barreiras com escopo",
+        "does": "As barreiras do título valem só para os recursos que cada grupo toca.",
+        "measured": "Ligada, a neblina piscou em cores fortes olhando para o sol, sem ganho medido.",
+        "note": "deixe desligada"
+      },
+      "en": {
+        "name": "Scoped barriers",
+        "does": "The title's barriers only cover the resources each group touches.",
+        "measured": "When on, the fog flickered in strong colours looking at the sun, with no measured gain.",
+        "note": "leave it off"
+      }
+    },
+    {
+      "id": "card_spans",
+      "category": "diag",
+      "status": "diag",
+      "default": true,
+      "env": { "VICTORY_CARD_SPANS": "1" },
+      "impacts": ["neutral"],
+      "pt": {
+        "name": "Tempo da placa nos logs",
+        "does": "Registra quanto tempo a placa leva por envio, para ver nos logs o que pesa mais.",
+        "measured": "Base das medições \"tempo da placa por frame\" deste fork.",
+        "note": "diagnóstico"
+      },
+      "en": {
+        "name": "Card time in logs",
+        "does": "Logs how long the card takes per submission, to see in the logs what weighs most.",
+        "measured": "Source of this fork's \"card time per frame\" measurements.",
+        "note": "diagnostics"
+      }
+    }
+  ],
+  "base": [
+    {
+      "id": "submit",
+      "pt": { "name": "Envio e fila", "does": "Quantos frames e listas ficam na fila, a thread de envio separada, esperas de compute e de pipeline, e prioridades." },
+      "en": { "name": "Submit and queue", "does": "How many frames and lists stay queued, the separate send thread, compute and pipeline waits, and priorities." },
+      "env": {
+        "VICTORY_SUBMIT_FRAMES": "2",
+        "VICTORY_SUBMIT_DEPTH": "128",
+        "VICTORY_SUBMIT_SPLIT": "1",
+        "VICTORY_SEND_BAR": "1",
+        "VICTORY_CARD_STEPS": "2",
+        "VICTORY_CARD_AWAKE": "1",
+        "VICTORY_UP_QUEUE": "1",
+        "VICTORY_RELAY": "2",
+        "VICTORY_RELAY_COPY": "1",
+        "VICTORY_SHOW_AFTER": "1",
+        "VICTORY_KEEP_SHOWN": "2",
+        "VICTORY_COMPUTE_WAIT_MS": "5000",
+        "VICTORY_COMPUTE_LATE_WAIT_MS": "400",
+        "VICTORY_PIPELINE_WAIT_MS": "32",
+        "VICTORY_LATE_WAIT_LISTS": "160",
+        "VICTORY_HELPER_PRIORITY": "1",
+        "VICTORY_PROCESS_PRIORITY": "normal",
+        "VICTORY_FILL_TITLE": "2"
+      }
+    },
+    {
+      "id": "shadow",
+      "pt": { "name": "Memória sombra e cópias", "does": "Como a memória do título é espelhada na placa: ordem dos blocos, checagens, junção de cópias e barreiras, janelas e portas." },
+      "en": { "name": "Shadow memory and copies", "does": "How title memory is mirrored on the card: block order, checks, merged copies and barriers, windows and ports." },
+      "env": {
+        "VICTORY_PLACED_ORDER": "1",
+        "VICTORY_FETCH_CHECK": "1",
+        "VICTORY_NULL_COPIED": "1",
+        "VICTORY_WIDE_BACK": "1",
+        "VICTORY_WIDE_SPIN": "0",
+        "VICTORY_WIDE_MERGE": "1",
+        "VICTORY_RAW_MOVE_AMD": "1",
+        "VICTORY_LIST_VIEWS_FRAME": "1",
+        "VICTORY_SHARE_TABLES": "0",
+        "VICTORY_CARD_REHASH_RUNS": "1",
+        "VICTORY_JOIN_COPIES": "1",
+        "VICTORY_JOIN_BARRIERS": "1",
+        "VICTORY_JOIN_PARTS": "16",
+        "VICTORY_INDIRECT_WINDOW": "0",
+        "VICTORY_INDIRECT_BATCH": "2",
+        "VICTORY_MAP_THREADS": "1",
+        "VICTORY_THIN": "1",
+        "VICTORY_THIN_THREADS": "4",
+        "VICTORY_LAND_THREADS": "3",
+        "VICTORY_LAND_SKIP": "1",
+        "VICTORY_UPLOAD_AHEAD": "1",
+        "VICTORY_HOLES_ONCE": "30",
+        "VICTORY_CLOSED_PLAN": "1",
+        "VICTORY_SWEEP_ASYNC": "1",
+        "VICTORY_BURY_LAG": "4",
+        "VICTORY_WC_NO_BACK": "1",
+        "VICTORY_WC_KEEP_STORES": "1",
+        "VICTORY_PORT_JOURNAL": "1",
+        "VICTORY_PORT_GUARD": "1",
+        "VICTORY_PORT_DESCRIPTORS": "1",
+        "VICTORY_PORT_CONSTANTS": "1",
+        "VICTORY_PORT_ALL": "1",
+        "VICTORY_PORT_CBV": "1",
+        "VICTORY_PORT_CBV_SHADOW": "2",
+        "VICTORY_SCALAR_SPLITS": "0"
+      }
+    },
+    {
+      "id": "textures",
+      "pt": { "name": "Texturas", "does": "Quando as texturas são olhadas, preparadas, devolvidas e mantidas residentes." },
+      "en": { "name": "Textures", "does": "When textures are looked at, staged, read back and kept resident." },
+      "env": {
+        "VICTORY_TEXTURE_NO_WAIT": "1",
+        "VICTORY_TEXTURE_LOOK_MS": "1000",
+        "VICTORY_TEXTURE_STAGE_MS": "12",
+        "VICTORY_TEXTURE_HASH_RARE": "1",
+        "VICTORY_TEXTURE_AWAY_MS": "10000",
+        "VICTORY_TEXBACK_ASYNC": "1",
+        "VICTORY_WAIT_RESIDENT": "textures"
+      }
+    },
+    {
+      "id": "memory",
+      "pt": { "name": "Memória da placa e da RAM", "does": "Orçamentos de residência, staging, janelas e pools. Vários destes valores mudam depois conforme a VRAM e a RAM detectadas." },
+      "en": { "name": "Card and system memory", "does": "Residency, staging, window and pool budgets. Several of these change afterwards with the detected VRAM and RAM." },
+      "env": {
+        "VICTORY_RESIDENCY": "1",
+        "VICTORY_SEGMENT_TIGHT": "92",
+        "VICTORY_STAGING_IDLE_MS": "1500",
+        "VICTORY_WINDOW_IDLE_MS": "2500",
+        "VICTORY_SCRATCH_SPARE_MB": "128",
+        "VICTORY_READ_KEEP_MB": "16",
+        "VICTORY_KEEP_FREED": "0",
+        "VICTORY_LIST_IDLE_MOST": "1024",
+        "VICTORY_LIST_IDLE_TRIM_S": "60",
+        "VICTORY_SNAPSHOT_POOL": "32",
+        "VICTORY_MEMORY_MAP": "0",
+        "VICTORY_FILE_PHYSICAL": "auto",
+        "VICTORY_STAGING_BAR": "0",
+        "VICTORY_VIEW_HEAP_BITS": "22",
+        "VICTORY_CARD_BUFFERS_MIN_MB": "1",
+        "VICTORY_POOL_SMALL": "1",
+        "VICTORY_WINDOW_KB": "512",
+        "VICTORY_WINDOW_TAILS": "1",
+        "VICTORY_WINDOWS_BAR_MB": "1024",
+        "VICTORY_CARD_WINDOWS_MB": "2560",
+        "MIMALLOC_PURGE_DELAY": "0",
+        "MIMALLOC_ARENA_EAGER_COMMIT": "0"
+      }
+    },
+    {
+      "id": "pipelines",
+      "pt": { "name": "Pipelines e cache", "does": "Biblioteca de pipelines no disco, quantos workers montam pipelines, o cache de arquivos e um pipeline que o jogo nunca deve usar." },
+      "en": { "name": "Pipelines and cache", "does": "The on-disk pipeline library, how many workers build pipelines, the file cache and one pipeline the game must never use." },
+      "env": {
+        "VICTORY_LIBRARY": "1",
+        "VICTORY_LIBRARY_STORE_LATER": "1",
+        "VICTORY_LIBRARY_SAVE_S": "60",
+        "VICTORY_PIPELINE_BOOK": "1",
+        "VICTORY_PIPELINE_WORKERS": "4",
+        "VICTORY_FILE_CACHE": "1",
+        "VICTORY_SKIP_PIPELINES": "240cb516c1af0bc3"
+      }
+    },
+    {
+      "id": "frontend",
+      "pt": { "name": "Imagem e controles", "does": "FSR no PC e para saída 4K, frame generation adiantado e sem HUD, teclado e mouse de PC e o painel de desempenho." },
+      "en": { "name": "Image and controls", "does": "FSR on PC and for 4K output, frame generation ahead and without HUD, PC keyboard and mouse, and the performance panel." },
+      "env": {
+        "VICTORY_FSR_PC": "1",
+        "VICTORY_FSR_4K": "performance",
+        "VICTORY_FRAMEGEN_AHEAD": "1",
+        "VICTORY_FRAMEGEN_HUDLESS": "1",
+        "VICTORY_KBM_PC": "1",
+        "VICTORY_PANEL": "1"
+      }
+    }
+  ]
+}

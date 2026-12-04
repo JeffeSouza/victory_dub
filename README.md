@@ -22,8 +22,10 @@ Placas NVIDIA e Intel não são o alvo deste fork.
 
 1. Baixe o `.zip` da [última release](../../releases/latest) e extraia numa pasta num SSD.
 2. Abra o `Victory-Dub-Launcher.exe`.
-3. Em **Pasta do Jogo**, escolha a pasta da sua cópia (a que tem `your_executable.exe` e `MicrosoftGame.config`).
-4. Rode **Warm Shaders** uma vez e espere terminar. Depois clique em **PLAY**.
+3. Se ele não achar o jogo sozinho, em **Ferramentas › Pastas e build** escolha a pasta da sua cópia (a que tem `your_executable.exe` e `MicrosoftGame.config`).
+4. Clique em **Aquecer shaders** uma vez e espere terminar. Depois clique em **Jogar**.
+
+O launcher tem quatro telas: **Jogar** (verificações, botão de jogar e a última sessão medida por faixa de draws), **Gráficos**, **Flags** e **Ferramentas** (cache de shaders, saves, HKIDs da AMD, sessões recentes). Fala português e inglês (seletor PT/EN na barra de título; o padrão segue o idioma do Windows).
 
 As configurações ficam no `victory.ini`, ao lado do launcher. Os logs de cada sessão ficam em `logs\` (`run-*.log`, `frames-*.csv` e `settings-*.txt`): anexe os três ao relatar um problema.
 
@@ -84,7 +86,9 @@ Na RX 6600 com 32 GB de RAM, sem frame generation e sem baixar a qualidade:
 
 ## Switches úteis
 
-Vão na caixa **Switches Avançados** do launcher (clique em **Aplicar** depois), separados por `;` (exemplo: `VICTORY_HEAP_TWIN=1;VICTORY_TEXTURE_ROOM_PERCENT=72`). O que vai nessa caixa vale por cima do que o launcher escolhe.
+A tela **Flags** do launcher lista as flags medidas, cada uma com o que faz, o que foi medido na RX 6600, o impacto (FPS, VRAM, estabilidade, risco visual) e um status: **Recomendada**, **Herdada** (padrão que veio de outros launchers, não medido aqui), **Experimental**, **Sem ganho aqui**, **Evitar** ou **Diagnóstico**. O catálogo fica em `launcher/catalog/switches.json`; no `victory.ini` as ligadas vão na linha `Switches=`. As recomendadas já vêm ligadas.
+
+Qualquer outra switch vai na caixa **Extra** (em **Flags › Avançado**), separadas por `;` (exemplo: `VICTORY_TEXTURE_ROOM_PERCENT=72`). O Extra vale por cima de tudo. Uma flag do catálogo colada no Extra vira a chave correspondente na próxima abertura.
 
 Para ligar se quiser:
 
@@ -122,7 +126,7 @@ O launcher já liga estes sozinho; só mexa para mudar o valor:
 ## Problemas comuns
 
 - **Tela preta ou crash ao abrir:** atualize o driver da AMD e instale o Visual C++ 2015-2022 x64. No Windows 10, confira se a pasta `D3D12` está ao lado do `victory.exe`.
-- **Travadas em áreas novas:** rode **Warm Shaders** de novo. Se a imagem quebrar depois de atualizar o driver, use **Resetar Cache de Shaders** e depois **Warm Shaders**.
+- **Travadas em áreas novas:** clique em **Aquecer shaders** de novo. Se a imagem quebrar depois de atualizar o driver, use **Ferramentas › Apagar cache** e depois **Aquecer**.
 - **Texturas demorando ou VRAM estourando:** feche outros programas que usam a GPU (navegador, Discord com aceleração de hardware) e baixe `VICTORY_TEXTURE_ROOM_PERCENT`.
 - **O jogo fecha no meio:** deixe o arquivo de paginação gerenciado pelo sistema, num SSD.
 

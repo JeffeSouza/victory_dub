@@ -1,8 +1,11 @@
+// Victory Dub launcher UI. Talks to the Rust side through window.ipc;
+// every text comes from i18n.json, every switch from the catalog.
 (() => {
-  // ---------- IPC Bridge ----------
+  'use strict';
+
+  // ------------------------------------------------------------------ IPC
   let reqId = 1;
   const pending = new Map();
-
   function invoke(cmd, payload = {}) {
     return new Promise((resolve, reject) => {
       const id = reqId++;
@@ -10,735 +13,609 @@
       window.ipc.postMessage(JSON.stringify({ id, cmd, payload }));
     });
   }
-
   window.__onIpcResponse = (resp) => {
     const entry = pending.get(resp.id);
     if (!entry) return;
     pending.delete(resp.id);
     if (resp.ok) entry.resolve(resp.data);
-    else entry.reject(new Error(resp.error || 'Erro desconhecido'));
+    else entry.reject(new Error(resp.error || '?'));
   };
-
   window.__onBackendEvent = (evt) => {
     if (!evt) return;
-    if (evt.kind === 'prep_progress') handlePrepProgress(evt.payload);
-    else if (evt.kind === 'game_state') handleGameState(evt.payload);
+    const p = evt.payload || {};
+    if (evt.kind === 'prep_progress') onPrep(p);
+    else if (evt.kind === 'game_state') onGameState(p);
     else if (evt.kind === 'hkids_update') {
-      if (evt.payload.hkids) state.hkids = evt.payload.hkids;
-      if (evt.payload.paths) state.paths = evt.payload.paths;
+      if (p.hkids) S.hkids = p.hkids;
+      if (p.paths) S.paths = p.paths;
       renderAll();
-    } else if (evt.kind === 'toast') {
-      showToast(evt.payload.message, evt.payload.kind || 'ok');
+    } else if (evt.kind === 'toast') toast(p.message, p.kind || 'ok');
+  };
+
+  // ---------------------------------------------------------------- state
+  const S = {
+    dict: {}, lang: 'pt',
+    catalog: { flags: [], base: [], categories: [] },
+    hardware: null, settings: null, recommended: null, paths: null, tier: null,
+    telemetry: null, hkids: { stale_count: 0 }, gameRunning: false, prepRunning: false,
+    view: 'play', flagCat: 'all', flagStatus: 'all', search: '',
+  };
+  const STATUSES = ['rec', 'base', 'exp', 'flat', 'risk', 'diag'];
+  const STATUS_CLASS = { rec: 'ok', base: 'info', exp: 'warn', flat: 'flat', risk: 'bad', diag: 'diag' };
+  const STATUS_COLOR = { rec: '--ok', base: '--info', exp: '--warn', flat: '--flat', risk: '--bad', diag: '--diag' };
+  const IMPACT_CLASS = {
+    fps_up: 'ok', vram_down: 'info', vram_up: 'warn', stability: 'info', visual_risk: 'bad',
+    neutral: 'flat', recompile: 'warn', latency: 'warn', heavy: 'bad',
+  };
+  const BIN_ORDER = ['<3k', '3–5k', '5–7k', '7–9k', '9k+'];
+
+  const $ = (sel, root = document) => root.querySelector(sel);
+  const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
+
+  function t(key, vars) {
+    let s = (S.dict[S.lang] && S.dict[S.lang][key]) ?? (S.dict.pt && S.dict.pt[key]) ?? key;
+    if (vars) for (const [k, v] of Object.entries(vars)) s = s.replace(`{${k}}`, v);
+    return s;
+  }
+  function esc(v) {
+    return String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  }
+  function num(v, digits = 1) {
+    return Number(v).toLocaleString(S.lang === 'pt' ? 'pt-BR' : 'en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits });
+  }
+  function int(v) {
+    return Number(v).toLocaleString(S.lang === 'pt' ? 'pt-BR' : 'en-US', { maximumFractionDigits: 0 });
+  }
+  function flagText(f) { return f[S.lang] || f.pt; }
+  function isOn(f) {
+    const v = S.settings.switches[f.id];
+    return v === undefined ? f.default : v;
+  }
+  function extraPairs() {
+    return (S.settings.extra || '').split(';').map((p) => p.trim()).filter((p) => p.includes('='));
+  }
+
+  const ICON = {
+    ok: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12l5 5 9-10"/></svg>',
+    warn: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v6M12 16.5v.5"/></svg>',
+    bad: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>',
+    chart: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>',
+  };
+
+  // ------------------------------------------------------------- language
+  function resolveLang() {
+    const pick = S.settings && S.settings.language;
+    if (pick === 'pt' || pick === 'en') return pick;
+    return (navigator.language || 'pt').toLowerCase().startsWith('pt') ? 'pt' : 'en';
+  }
+  function applyStatic() {
+    document.documentElement.lang = S.lang === 'pt' ? 'pt-BR' : 'en';
+    $$('[data-i18n]').forEach((el) => { el.textContent = t(el.dataset.i18n); });
+    $$('[data-i18n-aria]').forEach((el) => el.setAttribute('aria-label', t(el.dataset.i18nAria)));
+    $$('[data-i18n-placeholder]').forEach((el) => el.setAttribute('placeholder', t(el.dataset.i18nPlaceholder)));
+    $$('#lang-group button').forEach((b) => b.classList.toggle('active', b.dataset.lang === S.lang));
+  }
+  function setLang(lang) {
+    S.settings.language = lang;
+    S.lang = lang;
+    invoke('set_language', { lang }).catch(() => {});
+    applyStatic();
+    renderAll();
+    save();
+  }
+
+  // ----------------------------------------------------------------- save
+  let saveTimer = null;
+  function save() {
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(async () => {
+      try {
+        const r = await invoke('save_settings', S.settings);
+        S.settings = r.settings; S.paths = r.paths; S.tier = r.tier;
+        renderAll();
+        const saved = $('#gfx-saved');
+        saved.hidden = false;
+        clearTimeout(saved._t);
+        saved._t = setTimeout(() => { saved.hidden = true; }, 1600);
+      } catch (e) { toast(e.message, 'err'); }
+    }, 200);
+  }
+  function setSetting(key, value) {
+    S.settings[key] = value;
+    renderAll();
+    save();
+  }
+
+  // --------------------------------------------------------------- render
+  function renderAll() {
+    if (!S.settings) return;
+    renderHardware();
+    renderNav();
+    renderPlay();
+    renderGraphics();
+    renderFlags();
+    renderTools();
+  }
+
+  function renderHardware() {
+    const h = S.hardware;
+    if (!h) return;
+    const warns = (h.warning || '').split(';').map((w) => w.trim()).filter(Boolean)
+      .map((w) => `<span class="warn">${esc(t('hw.warn.' + w))}</span>`).join('');
+    $('#hw-card').innerHTML = `
+      <strong>${esc(h.gpu)} · ${h.vram_gb} GB</strong>
+      <span>${esc(h.gpu_gen)}</span>
+      <span>${esc(h.cpu)}</span>
+      <span>${h.threads} ${esc(t('hw.threads'))} · ${h.ram_gb} GB ${esc(t('hw.ram'))}</span>
+      <span>${esc(h.os_name)} ${esc(h.os_build)}</span>${warns}`;
+  }
+
+  function renderNav() {
+    $$('.nav-item').forEach((b) => b.classList.toggle('active', b.dataset.view === S.view));
+    $$('.view').forEach((v) => v.classList.toggle('active', v.id === 'view-' + S.view));
+    $('#nav-flag-count').textContent = S.catalog.flags.filter(isOn).length;
+    $('#flag-cats').hidden = S.view !== 'flags';
+    const cats = ['all', ...S.catalog.categories, 'advanced'];
+    $('#flag-cat-list').innerHTML = cats.map((c) => {
+      const n = c === 'all' ? S.catalog.flags.length
+        : c === 'advanced' ? S.catalog.base.length + 1
+          : S.catalog.flags.filter((f) => f.category === c).length;
+      const label = c === 'all' ? t('flags.all') : t('cat.' + c);
+      return `<button type="button" class="cat-item${S.flagCat === c ? ' active' : ''}" data-cat="${c}">${esc(label)}<span class="n">${n}</span></button>`;
+    }).join('');
+  }
+
+  function isRecommended() {
+    const rec = S.recommended;
+    if (!rec) return false;
+    const skip = new Set(['gameDir', 'language', 'extra']);
+    return Object.keys(rec).every((k) => skip.has(k) || JSON.stringify(rec[k]) === JSON.stringify(S.settings[k]));
+  }
+
+  function renderPlay() {
+    const p = S.paths || {};
+    const ready = p.gameExeFound && (p.customExeExists || p.stockExeExists);
+    const status = $('#play-status');
+    status.className = 'kicker ' + (S.gameRunning ? 'info' : ready ? 'ok' : 'warn');
+    status.textContent = S.gameRunning ? t('play.running') : ready ? t('play.ready') : t('play.notReady');
+    $('#play-profile').textContent = isRecommended() ? t('play.profileRecommended') : t('play.profileCustom');
+
+    const exeOk = p.customExeExists || p.stockExeExists;
+    const cacheOk = p.cacheFiles > 0;
+    $('#play-checks').innerHTML = [
+      p.gameExeFound
+        ? `<li class="ok">${ICON.ok}${esc(t('play.check.game'))} <span class="sub mono">${esc(S.settings.gameDir)}</span></li>`
+        : `<li class="bad">${ICON.bad}${esc(t('play.check.gameMissing'))} <button type="button" class="linkbtn" data-act="pick-game">${esc(t('play.check.pick'))}</button></li>`,
+      exeOk
+        ? `<li class="ok">${ICON.ok}${esc(t('play.check.exe'))} <span class="sub">${esc(p.activeBuildLabel)} · ${esc(p.version)}</span></li>`
+        : `<li class="bad">${ICON.bad}${esc(t('play.check.exeMissing'))}</li>`,
+      cacheOk
+        ? `<li class="ok">${ICON.ok}${esc(t('play.check.cache'))} <span class="sub">${esc(cacheText())}</span></li>`
+        : `<li class="warn">${ICON.warn}${esc(t('play.check.cacheEmpty'))} <button type="button" class="linkbtn" data-act="warm">${esc(t('play.check.warmNow'))}</button></li>`,
+    ].join('');
+
+    const play = $('#btn-play');
+    play.classList.toggle('stop', S.gameRunning);
+    play.disabled = S.prepRunning || (!S.gameRunning && !ready);
+    $('#btn-play-label').textContent = S.gameRunning ? t('play.close') : t('play.button');
+    $('#btn-warm-play').disabled = S.prepRunning || S.gameRunning;
+    $('#chk-precompile').checked = S.settings.precompile !== 'Off';
+    $('#prep-box').hidden = !S.prepRunning;
+
+    renderLast();
+
+    const chips = (S.tier ? S.tier.summary.split(' · ') : []).filter(Boolean);
+    chips.push(S.settings.frameRate.startsWith('Uncapped') ? t('opt.uncapped') : t('opt.locked30'));
+    $('#applied-chips').innerHTML = chips.map((c) => `<span class="chip">${esc(c)}</span>`).join('');
+
+    const on = S.catalog.flags.filter(isOn);
+    const counts = STATUSES.map((st) => [st, on.filter((f) => f.status === st).length]).filter(([, n]) => n > 0);
+    const extra = extraPairs().length;
+    $('#applied-flags').innerHTML = `${esc(t('play.flagsLabel'))} ` + counts.map(([st, n]) =>
+      `<span class="count-pill t-${STATUS_CLASS[st]}" style="border-color:var(${STATUS_COLOR[st]})">${esc(t('st.' + st))}: ${n}</span>`).join('') +
+      (extra ? `<span class="count-pill t-warn" style="border-color:var(--warn)">Extra: ${extra}</span>` : '') +
+      ` <button type="button" class="linkbtn" data-goto="flags">${esc(t('play.manageFlags'))}</button>`;
+
+    const stale = (S.hkids && S.hkids.stale_count) || 0;
+    $('#statusline').innerHTML = `
+      <span><span class="dot" style="background:var(${S.gameRunning ? '--ok' : '--flat'})"></span>${esc(S.gameRunning ? t('play.gameOpen') : t('play.gameClosed'))}</span>
+      <span><span class="dot" style="background:var(${stale ? '--warn' : '--ok'})"></span>${esc(stale ? t('play.hkidsStale', { n: stale }) : t('play.hkidsClean'))}</span>
+      <span class="mono">${esc((S.paths && S.paths.runtimeRoot) || '')}\\logs</span>`;
+  }
+
+  function cacheText() {
+    const p = S.paths;
+    const size = p.cacheSizeMb >= 1024 ? `${num(p.cacheSizeMb / 1024, 2)} GB` : `${num(p.cacheSizeMb, 1)} MB`;
+    return `${size} · ${int(p.cacheFiles)} ${t('tools.cache.files')}`;
+  }
+
+  function renderLast() {
+    const m = S.telemetry && S.telemetry.latest;
+    $('#last-mode').textContent = m ? `${m.label} · ${m.framegenOn ? t('play.withFg') : t('play.native')}` : '';
+    if (!m) {
+      $('#last-body').innerHTML = `<p class="help">${esc(t('play.noData'))}</p>`;
+      return;
     }
-  };
+    const rows = m.bins.map((b) => `<tr><td>${esc(b.label)}</td><td class="r mono">${num(b.medianMs)} ms</td><td class="r fps">${num(1000 / b.medianMs)}</td></tr>`).join('');
+    const vramPct = m.vramBudgetMb ? Math.min(100, (m.medianVramMb / m.vramBudgetMb) * 100) : 0;
+    const vramCls = vramPct >= 100 ? 'bad' : vramPct >= 92 ? 'warn' : 'ok';
+    $('#last-body').innerHTML = `
+      <table class="bins">
+        <thead><tr><th>${esc(t('play.draws'))}</th><th class="r">${esc(t('play.median'))}</th><th class="r">${esc(t('play.fps'))}</th></tr></thead>
+        <tbody>${rows}</tbody>
+      </table>
+      <div class="kv"><span class="muted">${esc(t('play.vram'))}</span><span>${int(m.medianVramMb)} / ${int(m.vramBudgetMb)} MB</span></div>
+      <div class="bar"><div class="bar-fill ${vramCls}" style="width:${vramPct.toFixed(0)}%"></div></div>
+      <div class="kv"><span class="muted">${esc(t('play.slow'))}</span><span>${num(m.slowPerMin)} ${esc(t('play.perMin'))}</span></div>
+      <div class="kv"><span class="muted">${esc(t('play.errors'))}</span><span style="color:var(${m.errors ? '--bad-fg' : '--ok'})">${m.errors}</span></div>`;
+  }
 
-  // ---------- App State ----------
-  const state = {
-    hardware: null,
-    settings: null,
-    paths: null,
-    tier: null,
-    telemetry: null,
-    hkids: { stale_count: 0, total_victory_count: 0 },
-    gameRunning: false,
-    prepRunning: false,
-    prepLogLines: [],
-  };
-
-  const KEYMAP = [
-    {
-      group: 'Movimento & Câmera',
-      rows: [
-        { keys: ['W', 'A', 'S', 'D'], action: 'Mover', pad: 'Left Stick' },
-        { keys: ['Shift'], action: 'Correr / Sprint', pad: 'A' },
-        { keys: ['Space'], action: 'Pular / Escalar', pad: 'X' },
-        { keys: ['Ctrl'], action: 'Agachar / Stealth / Buzina', pad: 'L3' },
-        { keys: ['C'], action: 'Olhar para trás / Especial', pad: 'R3' },
-        { keys: ['V'], action: 'Mudar câmera', pad: 'View' },
-      ],
-    },
-    {
-      group: 'Combate & Armas',
-      rows: [
-        { keys: ['LMB'], mouse: true, action: 'Atirar / Atacar', pad: 'RT' },
-        { keys: ['RMB'], mouse: true, action: 'Mirar', pad: 'LT' },
-        { keys: ['R'], action: 'Recarregar / Corpo a corpo', pad: 'B' },
-        { keys: ['Q'], action: 'Cobertura / Freio de mão', pad: 'RB' },
-        { keys: ['Tab'], action: 'Roda de armas (ou Scroll)', pad: 'LB' },
-        { keys: ['G'], action: 'Arremessar / Contexto', pad: 'D-pad Left' },
-      ],
-    },
-    {
-      group: 'Interação & Veículo',
-      rows: [
-        { keys: ['E'], action: 'Interagir / Falar', pad: 'D-pad Right' },
-        { keys: ['F'], action: 'Entrar / Sair de veículo', pad: 'Y' },
-        { keys: ['M'], action: 'Abrir Celular', pad: 'D-pad Up' },
-        { keys: ['Z'], action: 'Minimapa / Roda de personagem', pad: 'D-pad Down' },
-      ],
-    },
-    {
-      group: 'Sistema & Emulador',
-      rows: [
-        { keys: ['Esc', 'P'], action: 'Pausa / Mapa (libera cursor)', pad: 'Menu' },
-        { keys: ['F2', '~'], action: 'Alternar captura do Mouse', pad: 'Host' },
-        { keys: ['F3'], action: 'Mostrar / Ocultar Overlay FPS', pad: 'Host' },
-        { keys: ['F4'], action: 'Sincronizar modo A Pé / Veículo (se W atirar)', pad: 'Host' },
-        { keys: ['Alt', 'Enter'], action: 'Alternar Tela Cheia', pad: 'Host' },
-      ],
-    },
+  // ------------------------------------------------------------ graphics
+  const O = (v, key) => [v, key ? { key } : { raw: v }];
+  const GFX = [
+    { title: 'gfx.screen', rows: [
+      { key: 'resolution', label: 'gfx.resolution', opts: [O('Auto', 'opt.auto'), O('720p'), O('936p'), O('1080p'), O('1440p'), O('4K')] },
+      { key: 'console', label: 'gfx.console', opts: [O('Series S'), O('Series X')] },
+      { key: 'window', label: 'gfx.window', opts: [O('Borderless', 'opt.borderless'), O('Windowed', 'opt.windowed')] },
+      { key: 'frameRate', label: 'gfx.frameRate', opts: [O('Locked 30', 'opt.locked30'), O('Uncapped', 'opt.uncapped')] },
+      { key: 'ultrawide', label: 'gfx.ultrawide', toggle: true },
+    ] },
+    { title: 'gfx.upscaler', rows: [
+      { key: 'upscaler', label: 'gfx.upscalerSel', opts: [O('Auto', 'opt.auto'), O('FSR 3'), O('FSR 4'), O('Off', 'opt.off')] },
+      { key: 'upscaleQuality', label: 'gfx.upscaleQuality', tags: ['fps_up'], opts: [O('Quality'), O('Balanced'), O('Performance')] },
+      { key: 'fsrSharp', label: 'gfx.sharp', range: [0, 1, 0.05] },
+      { key: 'frameGen', label: 'gfx.frameGen', tags: ['latency'], opts: [O('Off', 'opt.off'), O('Auto', 'opt.auto'), O('FSR 3 FG'), O('FSR 4 FG')] },
+    ] },
+    { title: 'gfx.world', rows: [
+      { key: 'quality', label: 'gfx.quality', tags: ['vram_down'], opts: [O('Auto', 'opt.auto'), O('Low'), O('Medium'), O('High')] },
+      { key: 'nearMode', label: 'gfx.near', tags: ['fps_up'], opts: [O('Off', 'opt.off'), O('Smart'), O('Balanced'), O('Aggressive')] },
+      { key: 'shadows', label: 'gfx.shadows', opts: [O('Default', 'opt.default'), ['1024px (faster)', { raw: '1024 px' }], ['1280px', { raw: '1280 px' }], ['1536px (med)', { raw: '1536 px' }], ['2048px', { raw: '2048 px' }]] },
+      { key: 'lodScale', label: 'gfx.lod', opts: [O('Default', 'opt.default'), O('0.75'), O('0.5'), O('0.35')] },
+      { key: 'smallCull', label: 'gfx.smallCull', opts: [O('Default', 'opt.default'), O('1.5'), O('2.0'), O('3.0')] },
+      { key: 'vehicleLodBias', label: 'gfx.vehicleLod', opts: [O('Default', 'opt.default'), O('0.5'), O('1.0')] },
+      { key: 'rayTracing', label: 'gfx.rt', tags: ['heavy'], opts: [O('Off', 'opt.off'), O('Software', 'opt.software')] },
+      { key: 'performance', label: 'gfx.performance', tags: ['fps_up', 'visual_risk'], opts: [O('Off', 'opt.off'), O('On', 'opt.on')] },
+    ] },
+    { title: 'gfx.controls', rows: [
+      { key: 'lighting', label: 'gfx.lighting', opts: [O('Stock', 'opt.stock'), O('Balanced Bright', 'opt.balancedBright'), O('Bright Night', 'opt.brightNight')] },
+      { key: 'mouse', label: 'gfx.mouse', toggle: true },
+      { key: 'mouseSens', label: 'gfx.mouseSens', range: [0.5, 6, 0.1], noHelp: true },
+      { key: 'prompts', label: 'gfx.prompts', opts: [O('PC Keys', 'opt.pcKeys'), O('Xbox', 'opt.xbox')] },
+      { key: 'skipIntro', label: 'gfx.skipIntro', toggle: true, noHelp: true },
+      { key: 'overlay', label: 'gfx.overlay', toggle: true, noHelp: true },
+    ] },
   ];
 
-  // ---------- Toast ----------
-  function showToast(msg, kind = 'ok') {
-    const stack = document.getElementById('toast-stack');
-    const el = document.createElement('div');
-    el.className = `toast ${kind}`;
-    el.textContent = msg;
-    stack.appendChild(el);
-    setTimeout(() => {
-      el.style.opacity = '0';
-      el.style.transform = 'translateY(6px)';
-      el.style.transition = 'all 0.2s ease';
-      setTimeout(() => el.remove(), 220);
-    }, 3200);
+  function optLabel(o) { return o.key ? t(o.key) : o.raw; }
+  function tagsHtml(tags) {
+    return (tags || []).map((k) => `<span class="tag t-${IMPACT_CLASS[k]}">${esc(t('imp.' + k))}</span>`).join('');
   }
 
-  // ---------- Navigation ----------
-  function switchView(viewName, subtab = null) {
-    document.querySelectorAll('.nav-item').forEach((b) =>
-      b.classList.toggle('active', b.dataset.view === viewName)
-    );
-    document.querySelectorAll('.view').forEach((v) =>
-      v.classList.toggle('active', v.id === `view-${viewName}`)
-    );
-    if (viewName === 'settings' && subtab) switchSubtab(subtab);
+  function renderGraphics() {
+    const grid = $('#gfx-grid');
+    if (grid.contains(document.activeElement) && document.activeElement.type === 'range') return;
+    grid.innerHTML = GFX.map((sec) => `
+      <section class="card">
+        <h2 class="sec-title">${esc(t(sec.title))}</h2>
+        <div>${sec.rows.map(gfxRow).join('')}</div>
+      </section>`).join('');
   }
 
-  function switchSubtab(tab) {
-    document.querySelectorAll('.subnav-item').forEach((b) =>
-      b.classList.toggle('active', b.dataset.subtab === tab)
-    );
-    document.querySelectorAll('.subtab').forEach((s) =>
-      s.classList.toggle('active', s.id === `subtab-${tab}`)
-    );
-  }
-
-  // ---------- Renderers ----------
-  function renderAll() {
-    if (!state.settings || !state.hardware || !state.paths || !state.tier) return;
-    renderHeaderAndPlay();
-    renderHardwareAndPerf();
-    renderSettingsControls();
-    renderControlsView();
-    renderToolsView();
-  }
-
-  function renderHeaderAndPlay() {
-    const { settings, paths, tier, hkids, gameRunning, prepRunning } = state;
-    document.getElementById('sidebar-version').textContent = paths.version;
-    document.getElementById('about-version').textContent = `Native Rust + WebView2 · ${paths.version}`;
-    document.getElementById('about-ini-path').textContent = paths.iniPath;
-
-    const tbPill = document.getElementById('tb-status-pill');
-    const heroTitle = document.getElementById('hero-title');
-    const heroSub = document.getElementById('hero-sub');
-    const dot = document.getElementById('ticket-dot');
-    const strip = document.getElementById('ticket-strip');
-    const ctaIcon = document.getElementById('ticket-cta-icon');
-    const ctaText = document.getElementById('ticket-cta-text');
-    const killBtn = document.getElementById('btn-home-kill');
-    const buildChip = document.getElementById('ticket-build-chip');
-
-    buildChip.textContent = settings.binary === 'Stock' ? 'STOCK' : 'NATIVE';
-
-    if (prepRunning) {
-      tbPill.textContent = 'WARMING SHADERS';
-      tbPill.className = 'titlebar-pill warming';
-      heroTitle.textContent = 'PREPARING SHADERS';
-      heroSub.textContent = 'Compilando shaders e pipelines antes de abrir o jogo...';
-      dot.className = 'ticket-dot';
-      strip.className = 'ticket-strip';
-      ctaIcon.textContent = '◌';
-      ctaText.textContent = 'WARMING';
-      killBtn.classList.add('hidden');
-    } else if (gameRunning) {
-      tbPill.textContent = 'RUNNING';
-      tbPill.className = 'titlebar-pill running';
-      heroTitle.textContent = 'GAME RUNNING';
-      heroSub.textContent = `Jogo em execucao · ${tier.summary}`;
-      dot.className = 'ticket-dot running';
-      strip.className = 'ticket-strip running';
-      ctaIcon.textContent = '●';
-      ctaText.textContent = 'RUNNING';
-      killBtn.classList.remove('hidden');
-    } else if (!paths.gameExeFound) {
-      tbPill.textContent = 'SETUP';
-      tbPill.className = 'titlebar-pill';
-      heroTitle.textContent = 'SELECT GAME FOLDER';
-      heroSub.textContent = 'Aponte a pasta do jogo (com game_scarlett_master.exe) em Settings > Motor.';
-      dot.className = 'ticket-dot';
-      strip.className = 'ticket-strip';
-      ctaIcon.textContent = '▶';
-      ctaText.textContent = 'SETUP';
-      killBtn.classList.add('hidden');
+  function gfxRow(r) {
+    const id = 'g-' + r.key;
+    const val = S.settings[r.key];
+    let ctl;
+    if (r.toggle) {
+      const on = val !== 'Off';
+      ctl = `<button type="button" class="switch" role="switch" id="${id}" aria-checked="${on}" aria-label="${esc(t(r.label))}" data-set-toggle="${r.key}"></button>`;
+    } else if (r.range) {
+      const [min, max, step] = r.range;
+      const n = Number.parseFloat(val);
+      const v = Number.isFinite(n) ? n : min;
+      ctl = `<input type="range" id="${id}" min="${min}" max="${max}" step="${step}" value="${v}" data-set-range="${r.key}"><span class="range-val">${num(v, 2)}</span>`;
     } else {
-      tbPill.textContent = 'READY';
-      tbPill.className = 'titlebar-pill';
-      heroTitle.textContent = 'READY TO PLAY';
-      heroSub.textContent = tier.summary;
-      dot.className = 'ticket-dot';
-      strip.className = 'ticket-strip';
-      ctaIcon.textContent = '▶';
-      ctaText.textContent = 'LAUNCH';
-      killBtn.classList.add('hidden');
+      const opts = r.opts.slice();
+      if (!opts.some(([v]) => v === val)) opts.push([val, { raw: val }]);
+      ctl = `<select id="${id}" data-set="${r.key}">${opts.map(([v, o]) => `<option value="${esc(v)}"${v === val ? ' selected' : ''}>${esc(optLabel(o))}</option>`).join('')}</select>`;
     }
+    const help = r.noHelp ? '' : `<span class="help">${esc(t(r.label + '.help'))}</span>`;
+    const labelEl = r.toggle ? `<span class="lbl">${esc(t(r.label))}${tagsHtml(r.tags)}</span>` : `<label for="${id}">${esc(t(r.label))}${tagsHtml(r.tags)}</label>`;
+    return `<div class="set-row"><div class="set-text">${labelEl}${help}</div><div class="set-ctl">${ctl}</div></div>`;
+  }
 
-    // Quick prompts toggle button on Home
-    const promptsOn = settings.prompts === 'PC Keys';
-    document.getElementById('dot-prompts').className = promptsOn ? 'dot-ind' : 'dot-ind off';
-    document.getElementById('lbl-home-prompts').textContent = promptsOn ? 'PC Keys: On' : 'Prompts: Xbox';
+  // ---------------------------------------------------------------- flags
+  function flagMatches(f) {
+    if (S.flagCat !== 'all' && f.category !== S.flagCat) return false;
+    if (S.flagStatus !== 'all' && f.status !== S.flagStatus) return false;
+    const q = S.search.trim().toLowerCase();
+    if (!q) return true;
+    const tx = flagText(f);
+    return [tx.name, tx.does, tx.measured, tx.note, ...Object.keys(f.env)].join(' ').toLowerCase().includes(q);
+  }
 
-    // Bottom 3 status cards
-    const isCustom = settings.binary !== 'Stock' && paths.customExeExists;
-    const buildVal = document.getElementById('stat-build-val');
-    buildVal.textContent = isCustom ? 'Native' : 'Stock';
-    buildVal.className = `status-val ${isCustom ? 'emerald' : 'amber'}`;
-    document.getElementById('stat-build-meta').textContent = isCustom
-      ? `victory-dub · ${promptsOn ? 'PC Keys' : 'Xbox'} + Engine`
-      : 'D:\\Games\\GTA\\AMD\\victory.exe';
+  function renderFlags() {
+    const present = STATUSES.filter((st) => S.catalog.flags.some((f) => f.status === st));
+    $('#status-chips').hidden = S.flagCat === 'advanced';
+    $('#status-chips').innerHTML = [['all', '--text']].concat(present.map((st) => [st, STATUS_COLOR[st]])).map(([st, c]) =>
+      `<button type="button" class="pill${S.flagStatus === st ? ' active' : ''}" data-status="${st}"><span class="dot" style="background:var(${c})"></span>${esc(st === 'all' ? t('flags.all') : t('st.' + st))}</button>`).join('');
 
-    const texMax = tier.env.VICTORY_TEXTURE_MAX || '1024';
-    document.getElementById('stat-gfx-val').textContent = `${tier.qualityResolved} · ${texMax}px`;
-    document.getElementById('stat-gfx-meta').textContent = `${tier.consoleLabel} · ${tier.resolutionResolved} · ${tier.upscalerResolved}${tier.framegenResolved !== 'Off' ? ' + ' + tier.framegenResolved : ''}`;
-
-    const sysVal = document.getElementById('stat-sys-val');
-    const stale = hkids.stale_count || 0;
-    if (stale > 0) {
-      sysVal.textContent = `${stale} HKIDs`;
-      sysVal.className = 'status-val coral';
-    } else if (!paths.gameExeFound) {
-      sysVal.textContent = 'Check';
-      sysVal.className = 'status-val amber';
+    const list = $('#flag-list');
+    if (S.flagCat === 'advanced') {
+      if (!list.contains(document.activeElement)) list.innerHTML = advancedHtml();
     } else {
-      sysVal.textContent = 'OK';
-      sysVal.className = 'status-val emerald';
+      const shown = S.catalog.flags.filter(flagMatches);
+      list.innerHTML = shown.length ? shown.map(flagHtml).join('') : `<div class="empty">${esc(t('flags.none'))}</div>`;
     }
-    const cacheGb = (paths.cacheSizeMb / 1024).toFixed(2);
-    document.getElementById('stat-sys-meta').textContent = `${state.hardware.gpu.replace('AMD Radeon ', '')} · Cache ${cacheGb} GB · Print ${stale === 0 ? 'OK' : 'Limpar'}`;
+
+    $('#legend').innerHTML = present.map((st) =>
+      `<div class="legend-row"><span class="dot" style="background:var(${STATUS_COLOR[st]})"></span><span><strong>${esc(t('st.' + st))}</strong> <span class="t">${esc(t('st.' + st + '.help'))}</span></span></div>`).join('');
+
+    const lines = [];
+    S.catalog.flags.filter(isOn).forEach((f) => Object.entries(f.env).forEach(([k, v]) => lines.push(`<div>+ ${esc(k)}=${esc(v)}</div>`)));
+    extraPairs().forEach((p) => lines.push(`<div class="extra">+ ${esc(p)}</div>`));
+    $('#env-diff').innerHTML = lines.length ? lines.join('') : `<span class="none">${esc(t('flags.envEmpty'))}</span>`;
   }
 
-  function renderHardwareAndPerf() {
-    const { hardware: hw, telemetry: tel, hkids, paths } = state;
+  function flagHtml(f) {
+    const tx = flagText(f);
+    const on = isOn(f);
+    const env = Object.entries(f.env).map(([k, v]) => `${k}=${v}`).join(' · ');
+    const cls = STATUS_CLASS[f.status];
+    return `
+      <article class="flag${on ? ' on' : ''}">
+        <div class="flag-head">
+          <button type="button" class="switch" role="switch" aria-checked="${on}" aria-label="${esc(tx.name)}" data-flag="${esc(f.id)}"></button>
+          <div class="flag-title"><span class="flag-name">${esc(tx.name)}</span><span class="flag-env">${esc(env)}</span></div>
+          <span class="badge t-${cls}">${esc(t('st.' + f.status))}</span>
+        </div>
+        <p>${esc(tx.does)}</p>
+        <div class="flag-tags">${tagsHtml(f.impacts)}${tx.note ? `<span class="flag-note">${esc(tx.note)}</span>` : ''}</div>
+        ${tx.measured ? `<div class="measure">${ICON.chart}<span>${esc(tx.measured)}</span></div>` : ''}
+      </article>`;
+  }
 
-    document.getElementById('hw-cpu').textContent = hw.cpu;
-    document.getElementById('hw-cpu-sub').textContent = `PROCESSOR / ${hw.threads} threads`;
-    document.getElementById('hw-gpu').textContent = hw.gpu;
-    document.getElementById('hw-gpu-sub').textContent = `GRAPHICS / ${hw.vram_gb} GB VRAM · ${hw.gpu_gen}`;
-    document.getElementById('hw-ram').textContent = `${hw.ram_gb} GB`;
-    document.getElementById('hw-os').textContent = hw.os_build ? `${hw.os_name} (${hw.os_build})` : hw.os_name;
-    document.getElementById('hw-os-sub').textContent = `SYSTEM / ${hw.screen_width}x${hw.screen_height}`;
+  function advancedHtml() {
+    const groups = S.catalog.base.map((g) => {
+      const tx = g[S.lang] || g.pt;
+      const env = Object.entries(g.env).map(([k, v]) => `<div>${esc(k)}=${esc(v)}</div>`).join('');
+      return `<article class="flag base-group"><div class="flag-head"><div class="flag-title"><span class="flag-name">${esc(tx.name)}</span></div><span class="badge t-info">${esc(t('st.base'))}</span></div><p>${esc(tx.does)}</p><div class="env-list">${env}</div></article>`;
+    }).join('');
+    return `
+      <article class="flag">
+        <div class="flag-title"><span class="flag-name">${esc(t('flags.extra.title'))}</span></div>
+        <p>${esc(t('flags.extra.help'))}</p>
+        <textarea id="extra-input" spellcheck="false" placeholder="${esc(t('flags.extra.placeholder'))}">${esc(S.settings.extra)}</textarea>
+      </article>
+      <div class="card" style="padding:14px 16px;gap:4px"><h2 class="h3">${esc(t('flags.base.title'))}</h2><p class="help">${esc(t('flags.base.help'))}</p></div>
+      ${groups}`;
+  }
 
-    // Real performance card
-    const fpsEl = document.getElementById('perf-fps-val');
-    const badgeEl = document.getElementById('perf-badge');
-    const pillsEl = document.getElementById('perf-pills');
-    const markerEl = document.getElementById('perf-marker');
-    const detailEl = document.getElementById('perf-detail');
+  // ---------------------------------------------------------------- tools
+  function renderTools() {
+    const p = S.paths || {};
+    $('#cache-size').textContent = p.cacheFiles ? cacheText() : '—';
+    $('#save-found').textContent = p.saveExists ? t('tools.yes') : t('tools.no');
+    $('#save-found').style.color = p.saveExists ? 'var(--ok)' : 'var(--muted)';
+    const stale = (S.hkids && S.hkids.stale_count) || 0;
+    $('#hkid-count').textContent = stale;
+    $('#hkid-count').style.color = stale ? 'var(--warn-fg)' : 'var(--ok)';
+    const busy = S.prepRunning || S.gameRunning;
+    $('#btn-warm').textContent = S.prepRunning ? t('tools.cancel') : t('tools.warm');
+    $('#btn-warm').disabled = S.gameRunning;
+    $('#btn-reset-cache').disabled = busy;
+    $('#btn-import-save').disabled = S.gameRunning;
 
-    const latest = tel && tel.latest;
-    if (latest) {
-      fpsEl.textContent = `${latest.avgFps.toFixed(1)} fps`;
-      badgeEl.textContent = latest.rating;
-      badgeEl.className =
-        'perf-badge ' +
-        (latest.rating === 'SMOOTH'
-          ? 'smooth'
-          : latest.rating === 'PLAYABLE 30'
-          ? 'playable30'
-          : latest.rating === 'PLAYABLE'
-          ? 'playable'
-          : 'below');
-
-      const pct = Math.max(2, Math.min(98, (latest.avgFps / 60.0) * 100));
-      markerEl.style.left = `${pct}%`;
-
-      const pills = [
-        `<span class="metric-pill">1% low <strong>${latest.low1pctFps.toFixed(1)}</strong></span>`,
-      ];
-      if (latest.peakVramMb > 0) {
-        const vGb = (latest.peakVramMb / 1024).toFixed(2);
-        const bGb = latest.vramBudgetMb ? `/${(latest.vramBudgetMb / 1024).toFixed(1)}G` : '';
-        pills.push(`<span class="metric-pill">VRAM <strong>${vGb}${bGb}</strong></span>`);
-      }
-      if (latest.peakSharedMb > 0) {
-        pills.push(`<span class="metric-pill">SH <strong>${(latest.peakSharedMb / 1024).toFixed(1)}G</strong></span>`);
-      }
-      if (latest.framegenOn) {
-        pills.push(`<span class="metric-pill">FG <strong>~${Math.round(latest.avgFps * 2)} disp</strong></span>`);
-      }
-      if (latest.pcPromptsActive) {
-        pills.push(`<span class="metric-pill">HUD <strong>PC Keys</strong></span>`);
-      }
-      pillsEl.innerHTML = pills.join('');
-
-      const mins = Math.floor(latest.durationS / 60);
-      const secs = Math.round(latest.durationS % 60);
-      detailEl.textContent = `Última sessão (${latest.label}): geralmente ${Math.round(latest.rangeLowFps)} a ${Math.round(latest.rangeHighFps)} fps · duração ${mins}m ${secs}s · ${latest.gameplayFrames.toLocaleString()} frames.`;
+    const recent = (S.telemetry && S.telemetry.recent) || [];
+    if (!recent.length) {
+      $('#sessions').innerHTML = `<p class="help">${esc(t('tools.noSessions'))}</p>`;
     } else {
-      fpsEl.textContent = '-- fps';
-      badgeEl.textContent = 'SEM LOGS';
-      badgeEl.className = 'perf-badge';
-      markerEl.style.left = '4%';
-      pillsEl.innerHTML = '';
-      detailEl.textContent = 'Nenhuma sessão medida encontrada em D:\\Games\\GTA\\AMD\\logs.';
+      const bins = BIN_ORDER.filter((b) => recent.some((m) => m.bins.some((x) => x.label === b)));
+      const head = [t('tools.session'), t('tools.duration'), t('tools.medianAll'), ...bins, '> 100 ms', 'VRAM', t('play.errors').split(' /')[0]];
+      const rows = recent.map((m) => {
+        const cells = bins.map((b) => {
+          const x = m.bins.find((y) => y.label === b);
+          return `<td class="r">${x ? num(x.medianMs) + ' ms' : '—'}</td>`;
+        }).join('');
+        return `<tr><td>${esc(m.label)}${m.framegenOn ? ' · FG' : ''}</td><td>${num(m.durationS / 60)} ${esc(t('unit.min'))}</td><td class="r">${num(m.medianMs)} ms</td>${cells}<td class="r">${num(m.slowPerMin)} /min</td><td class="r">${int(m.medianVramMb)} MB</td><td class="r" style="color:var(${m.errors ? '--bad-fg' : '--ok'})">${m.errors}</td></tr>`;
+      }).join('');
+      $('#sessions').innerHTML = `<table><thead><tr>${head.map((h, i) => `<th${i >= 2 ? ' class="r"' : ''}>${esc(h)}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table>`;
     }
 
-    // Dynamic smart notes
-    const notes = [];
-    if (hw.gpu_gen === 'RDNA2' && hw.vram_gb <= 8) {
-      notes.push(`<strong>RX 6600 8 GB otimizada:</strong> <span class="mono">POOL_SMALL=1</span> (alinhamento 4 KB) e <span class="mono">WINDOW_TAILS=1</span> mantêm texturas 1024 px sob controle.`);
-    }
-    if (hw.ram_gb >= 24) {
-      notes.push(`<strong>${hw.ram_gb} GB RAM detectados:</strong> janelas mantidas em RAM (<span class="mono">FILE_PHYSICAL=0</span>) eliminando travamentos de leitura em SSD.`);
-    }
-    if (latest && latest.peakVramMb > 0 && latest.vramBudgetMb > 0) {
-      const ratio = latest.peakVramMb / latest.vramBudgetMb;
-      if (ratio > 0.94) {
-        notes.push(`<strong>Alerta VRAM na última sessão:</strong> pico de ${(latest.peakVramMb / 1024).toFixed(2)} GB encostou no budget (${(latest.vramBudgetMb / 1024).toFixed(2)} GB). Prefira 936p ou Modo Performance se travar.`);
-      } else {
-        notes.push(`<strong>VRAM saudável na última sessão:</strong> pico de ${(latest.peakVramMb / 1024).toFixed(2)} GB abaixo do limite do Windows (${(latest.vramBudgetMb / 1024).toFixed(2)} GB).`);
-      }
-    }
-    notes.push(
-      hkids.stale_count === 0
-        ? `<strong>Bug de print AMD protegido:</strong> 0 entradas órfãs em <span class="mono">HKCU\\Software\\AMD\\HKIDs</span>.`
-        : `<strong>${hkids.stale_count} entradas órfãs de AMD HKIDs encontradas:</strong> limpe na aba Tools ou ao iniciar o jogo.`
-    );
-    if (paths.customExeExists) {
-      notes.push(`<strong>Build nativa ativa:</strong> compilada localmente para ${hw.threads} threads com hook <span class="mono">PC Keys</span> e patches de engine.`);
-    }
-    document.getElementById('pc-notes-list').innerHTML = notes.map((n) => `<li>${n}</li>`).join('');
-
-    // Recent sessions table
-    const sessEl = document.getElementById('recent-sessions-list');
-    const recent = (tel && tel.recent) || [];
-    if (recent.length === 0) {
-      sessEl.innerHTML = `<div class="session-meta">Nenhuma sessão registrada ainda.</div>`;
-    } else {
-      sessEl.innerHTML = recent
-        .map((r) => {
-          const vramTxt = r.peakVramMb ? ` · ${(r.peakVramMb / 1024).toFixed(1)} GB VRAM` : '';
-          const tag = r.pcPromptsActive ? ' · PC Keys' : '';
-          return `
-            <div class="session-row">
-              <div class="session-meta">
-                <strong>${r.label}${tag}</strong>
-                <span>${r.summary ? r.summary.slice(0, 44) : 'Sessão de jogo'}${vramTxt}</span>
-              </div>
-              <div class="session-fps">
-                ${r.avgFps.toFixed(1)} fps
-                <small>1% low ${r.low1pctFps.toFixed(1)}</small>
-              </div>
-            </div>`;
-        })
-        .join('');
+    if (!$('#paths').contains(document.activeElement)) {
+      $('#paths').innerHTML = `
+        <span class="muted">${esc(t('tools.runtime'))}</span><span class="mono">${esc(p.runtimeRoot)}</span><span></span>
+        <span class="muted">${esc(t('tools.game'))}</span><span class="mono">${esc(S.settings.gameDir || '—')}</span><button type="button" class="btn btn-sm" data-act="pick-game">${esc(t('tools.change'))}</button>
+        <span class="muted">${esc(t('tools.exe'))}</span><span class="mono">${esc(p.activeExe)}</span><span></span>
+        <label class="muted" for="sel-binary">${esc(t('tools.binary'))}</label>
+        <span><select id="sel-binary" data-set="binary">
+          <option value="Custom Native"${S.settings.binary !== 'Stock' ? ' selected' : ''}>${esc(t('tools.binary.custom'))}</option>
+          <option value="Stock"${S.settings.binary === 'Stock' ? ' selected' : ''}>${esc(t('tools.binary.stock'))}</option>
+        </select></span><span></span>`;
     }
   }
 
-  function renderSettingsControls() {
-    const s = state.settings;
-    document.querySelectorAll('.seg-group[data-setting]').forEach((grp) => {
-      const key = grp.dataset.setting;
-      const cur = s[key];
-      grp.querySelectorAll('.seg-btn').forEach((btn) => {
-        btn.classList.toggle('active', btn.dataset.val === cur);
-      });
-    });
-
-    document.querySelectorAll('select[data-select]').forEach((sel) => {
-      const key = sel.dataset.select;
-      if ([...sel.options].some((o) => o.value === s[key])) {
-        sel.value = s[key];
-      }
-    });
-
-    document.getElementById('input-game-dir').value = s.gameDir || '';
-    document.getElementById('input-extra').value = s.extra || '';
-
-    // Env preview
-    const envEntries = Object.entries(state.tier.env || {});
-    document.getElementById('env-count').textContent = envEntries.length;
-    document.getElementById('env-preview').textContent = envEntries
-      .map(([k, v]) => `${k}=${v}`)
-      .join('\n');
+  function sessionsReport() {
+    const recent = (S.telemetry && S.telemetry.recent) || [];
+    return recent.map((m) => {
+      const bins = m.bins.map((b) => `${b.label}: ${b.medianMs} ms (${b.frames})`).join(', ');
+      return `${m.label} | ${(m.durationS / 60).toFixed(1)} min | median ${m.medianMs} ms | ${bins} | >100ms ${m.slowPerMin}/min | VRAM ${m.medianVramMb}/${m.vramBudgetMb} MB | errors ${m.errors}${m.framegenOn ? ' | FG' : ''}\n  ${m.summary}`;
+    }).join('\n');
   }
 
-  function renderControlsView() {
-    const pcKeys = state.settings.prompts === 'PC Keys';
-    const preview = document.getElementById('keycap-preview');
-    if (pcKeys) {
-      preview.innerHTML = `
-        <span class="preview-label">PREVIEW NO HUD (PC KEYS):</span>
-        <span class="keycap">Shift</span><span class="keycap">Space</span><span class="keycap">E</span>
-        <span class="keycap">F</span><span class="keycap">R</span><span class="keycap">Q</span>
-        <span class="keycap">Tab</span><span class="keycap">Ctrl</span><span class="keycap">C</span>
-        <span class="keycap mouse">LMB</span><span class="keycap mouse">RMB</span>`;
-    } else {
-      preview.innerHTML = `
-        <span class="preview-label">PREVIEW NO HUD (XBOX):</span>
-        <span class="keycap xbox">A</span><span class="keycap xbox">B</span><span class="keycap xbox">X</span>
-        <span class="keycap xbox">Y</span><span class="keycap xbox">LB</span><span class="keycap xbox">RB</span>
-        <span class="keycap xbox">LT</span><span class="keycap xbox">RT</span><span class="keycap xbox">L3</span>
-        <span class="keycap xbox">R3</span>`;
-    }
-
-    const grid = document.getElementById('keymap-grid');
-    if (!grid.dataset.built) {
-      grid.dataset.built = '1';
-      grid.innerHTML = KEYMAP.map(
-        (g) => `
-          <div class="glass-card">
-            <div class="keymap-group-title">${g.group}</div>
-            ${g.rows
-              .map(
-                (r) => `
-              <div class="keymap-row">
-                <div class="keymap-keys">${r.keys
-                  .map((k) => `<span class="keycap${r.mouse ? ' mouse' : ''}">${k}</span>`)
-                  .join('')}</div>
-                <div class="keymap-action">${r.action}</div>
-                <div class="keymap-pad">${r.pad}</div>
-              </div>`
-              )
-              .join('')}
-          </div>`
-      ).join('');
-    }
+  // --------------------------------------------------------------- events
+  function onPrep(p) {
+    S.prepRunning = !!p.active;
+    $('#prep-phase').textContent = p.phase || t('prep.title');
+    $('#prep-pct').textContent = p.percent != null ? `${Math.round(p.percent)} %` : '';
+    $('#prep-bar').style.width = `${Math.max(0, Math.min(100, p.percent || 0))}%`;
+    $('#prep-detail').textContent = p.detail || p.log_line || p.logLine || '';
+    if (!p.active) refresh();
+    renderPlay();
+    renderTools();
   }
-
-  function renderToolsView() {
-    const { paths, hkids, prepRunning } = state;
-    document.getElementById('tools-cache-meta').textContent = `Cache atual: ${(paths.cacheSizeMb / 1024).toFixed(2)} GB (${paths.cacheFiles} arquivos) em ${paths.runtimeRoot}\\cache`;
-
-    const hkidPill = document.getElementById('hkid-pill');
-    hkidPill.textContent = hkids.stale_count === 0 ? '0 órfãs · OK' : `${hkids.stale_count} órfãs`;
-    hkidPill.className = `pill-tag ${hkids.stale_count === 0 ? 'emerald' : 'coral'}`;
-
-    const savePill = document.getElementById('save-pill');
-    savePill.textContent = paths.saveExists ? 'Save detectado' : 'Sem save';
-    savePill.className = `pill-tag ${paths.saveExists ? 'emerald' : ''}`;
-
-    document.getElementById('btn-tools-cancel').classList.toggle('hidden', !prepRunning);
-  }
-
-  // ---------- Live Events ----------
-  function handlePrepProgress(prog) {
-    state.prepRunning = !!prog.active;
-    const homeBox = document.getElementById('home-prep-box');
-    const homeFill = document.getElementById('home-prep-fill');
-    const toolsFill = document.getElementById('tools-prep-fill');
-    const toolsLog = document.getElementById('tools-prep-log');
-
-    if (prog.active || prog.done || prog.error) {
-      homeBox.classList.toggle('hidden', !prog.active);
-      document.getElementById('home-prep-phase').textContent =
-        prog.step > 0 ? `Etapa ${prog.step}/${prog.totalSteps}: ${prog.phase}` : prog.phase;
-      document.getElementById('home-prep-pct').textContent = `${Math.round(prog.percent)}%`;
-      document.getElementById('home-prep-detail').textContent = prog.detail;
-      homeFill.style.width = `${prog.percent}%`;
-      toolsFill.style.width = `${prog.percent}%`;
-
-      if (prog.logLine) {
-        state.prepLogLines.push(prog.logLine);
-        if (state.prepLogLines.length > 80) state.prepLogLines.shift();
-        toolsLog.textContent = state.prepLogLines.join('\n');
-        toolsLog.scrollTop = toolsLog.scrollHeight;
-      }
-    }
-    renderHeaderAndPlay();
-    renderToolsView();
-  }
-
-  function handleGameState(payload) {
-    state.gameRunning = !!payload.running;
-    if (payload.hkids) state.hkids = payload.hkids;
-    if (payload.telemetry) state.telemetry = payload.telemetry;
+  function onGameState(p) {
+    S.gameRunning = !!p.running;
+    if (p.hkids) S.hkids = p.hkids;
+    if (p.telemetry) S.telemetry = p.telemetry;
     renderAll();
   }
 
-  // ---------- Save helper ----------
-  async function persistSettings(patch) {
-    const next = { ...state.settings, ...patch };
+  async function refresh() {
     try {
-      const res = await invoke('save_settings', next);
-      state.settings = res.settings;
-      state.paths = res.paths;
-      state.tier = res.tier;
+      const r = await invoke('refresh_telemetry');
+      S.telemetry = r.telemetry; S.hkids = r.hkids; S.paths = r.paths;
       renderAll();
-    } catch (e) {
-      showToast(e.message, 'err');
-    }
+    } catch (e) { /* the next poll will do */ }
   }
 
-  // ---------- Wire DOM Events ----------
-  function bindEvents() {
-    // Window controls + dragging
-    document.getElementById('btn-min').addEventListener('click', () => invoke('win_minimize'));
-    document.getElementById('btn-max').addEventListener('click', () => invoke('win_maximize'));
-    document.getElementById('btn-close').addEventListener('click', () => invoke('win_close'));
-    const dragZone = document.querySelector('[data-drag]');
-    dragZone.addEventListener('mousedown', (e) => {
-      if (e.button === 0) invoke('win_drag');
+  async function run(cmd, payload) {
+    try { return await invoke(cmd, payload); } catch (e) { toast(e.message, 'err'); return null; }
+  }
+
+  async function startWarm() {
+    if (S.prepRunning) { await run('cancel_prep'); return; }
+    const r = await run('warm_shaders');
+    if (r) { S.prepRunning = true; renderAll(); }
+  }
+
+  async function onPlay() {
+    if (S.gameRunning) {
+      const r = await run('kill_game');
+      if (r) { S.gameRunning = false; renderAll(); }
+      return;
+    }
+    const r = await run('launch');
+    if (!r) return;
+    if (r.startedPrep) S.prepRunning = true;
+    else { S.gameRunning = true; toast(r.message, 'ok'); }
+    renderAll();
+  }
+
+  async function pickGame() {
+    const r = await run('pick_game_dir');
+    if (r && r.picked) { S.settings = r.settings; S.paths = r.paths; S.tier = r.tier; renderAll(); }
+  }
+
+  function openEnv() {
+    const env = S.tier ? S.tier.env : {};
+    $('#env-full').textContent = Object.entries(env).map(([k, v]) => `${k}=${v}`).join('\n');
+    $('#env-modal').hidden = false;
+    $('#btn-env-close').focus();
+  }
+
+  async function copyText(text, okKey) {
+    try { await navigator.clipboard.writeText(text); toast(t(okKey), 'ok'); } catch (e) { toast(e.message, 'err'); }
+  }
+
+  function toast(message, kind = 'ok') {
+    if (!message) return;
+    const el = document.createElement('div');
+    el.className = `toast ${kind}`;
+    el.textContent = message;
+    $('#toasts').appendChild(el);
+    setTimeout(() => el.remove(), 4200);
+  }
+
+  function bind() {
+    // window chrome
+    $('#titlebar').addEventListener('mousedown', (e) => {
+      if (e.button === 0 && !e.target.closest('button')) invoke('win_drag');
     });
-    dragZone.addEventListener('dblclick', () => invoke('win_maximize'));
+    $('#titlebar').addEventListener('dblclick', (e) => { if (!e.target.closest('button')) invoke('win_maximize'); });
+    $('#win-min').addEventListener('click', () => invoke('win_minimize'));
+    $('#win-max').addEventListener('click', () => invoke('win_maximize'));
+    $('#win-close').addEventListener('click', () => invoke('win_close'));
+    $$('#lang-group button').forEach((b) => b.addEventListener('click', () => setLang(b.dataset.lang)));
 
-    // Main nav & subnav
-    document.querySelectorAll('.nav-item').forEach((btn) =>
-      btn.addEventListener('click', () => switchView(btn.dataset.view))
-    );
-    document.querySelectorAll('.subnav-item').forEach((btn) =>
-      btn.addEventListener('click', () => switchSubtab(btn.dataset.subtab))
-    );
-    document.querySelectorAll('[data-nav]').forEach((el) =>
-      el.addEventListener('click', () => {
-        const [v, sub] = el.dataset.nav.split(':');
-        switchView(v, sub);
-      })
-    );
-
-    // Launch ticket click
-    document.getElementById('ticket-launch-btn').addEventListener('click', async () => {
-      if (state.prepRunning) {
-        showToast('Aguarde a compilacao de shaders terminar.', 'ok');
-        return;
+    document.addEventListener('click', (e) => {
+      const el = e.target.closest('button, [data-goto]');
+      if (!el) return;
+      if (el.dataset.view) { S.view = el.dataset.view; renderAll(); $('.main').scrollTop = 0; return; }
+      if (el.dataset.goto) { S.view = el.dataset.goto; renderAll(); return; }
+      if (el.dataset.cat) { S.flagCat = el.dataset.cat; renderAll(); return; }
+      if (el.dataset.status) { S.flagStatus = el.dataset.status; renderFlags(); return; }
+      if (el.dataset.flag) {
+        const f = S.catalog.flags.find((x) => x.id === el.dataset.flag);
+        S.settings.switches = Object.assign({}, S.settings.switches, { [f.id]: !isOn(f) });
+        renderAll(); save(); return;
       }
-      if (state.gameRunning) {
-        showToast('O jogo ja esta em execucao!', 'ok');
-        return;
-      }
-      if (!state.paths.gameExeFound) {
-        switchView('settings', 'engine');
-        showToast('Selecione a pasta do jogo primeiro.', 'err');
-        return;
-      }
-      try {
-        state.prepLogLines = [];
-        const res = await invoke('launch');
-        if (res.startedPrep) {
-          state.prepRunning = true;
-          renderAll();
-        } else if (res.message) {
-          showToast(res.message, 'ok');
-        }
-      } catch (e) {
-        showToast(e.message, 'err');
-      }
+      if (el.dataset.setToggle) { const k = el.dataset.setToggle; setSetting(k, S.settings[k] === 'Off' ? 'On' : 'Off'); return; }
+      if (el.dataset.openFolder) { run('open_folder', { target: el.dataset.openFolder }); return; }
+      if (el.hasAttribute('data-open-env')) { openEnv(); return; }
+      if (el.hasAttribute('data-restore')) { restore(); return; }
+      if (el.dataset.act === 'pick-game') { pickGame(); return; }
+      if (el.dataset.act === 'warm') { startWarm(); }
     });
 
-    // Home quick buttons
-    document.getElementById('btn-home-warm').addEventListener('click', startWarmShaders);
-    document.getElementById('btn-tools-warm').addEventListener('click', startWarmShaders);
-    document.getElementById('btn-cancel-prep-home').addEventListener('click', () => invoke('cancel_prep'));
-    document.getElementById('btn-tools-cancel').addEventListener('click', () => invoke('cancel_prep'));
-
-    document.getElementById('btn-home-prompts').addEventListener('click', () => {
-      const next = state.settings.prompts === 'PC Keys' ? 'Xbox' : 'PC Keys';
-      persistSettings({ prompts: next });
-      showToast(`Icones alterados para ${next}`, 'ok');
+    document.addEventListener('change', (e) => {
+      const el = e.target;
+      if (el.dataset.set) setSetting(el.dataset.set, el.value);
+      else if (el.dataset.setRange) setSetting(el.dataset.setRange, Number(el.value).toFixed(2).replace(/0$/, ''));
+      else if (el.id === 'chk-precompile') setSetting('precompile', el.checked ? 'On' : 'Off');
+      else if (el.id === 'extra-input') { S.settings.extra = el.value.replace(/\s*\n\s*/g, ';').trim(); save(); }
+    });
+    document.addEventListener('input', (e) => {
+      const el = e.target;
+      if (el.dataset.setRange) el.nextElementSibling.textContent = num(Number(el.value), 2);
+      if (el.id === 'flag-search') { S.search = el.value; renderFlags(); }
     });
 
-    document.getElementById('btn-home-kill').addEventListener('click', async () => {
-      try {
-        await invoke('kill_game');
-        showToast('Processo victory.exe encerrado.', 'ok');
-      } catch (e) {
-        showToast(e.message, 'err');
-      }
+    $('#btn-play').addEventListener('click', onPlay);
+    $('#btn-warm-play').addEventListener('click', startWarm);
+    $('#btn-warm').addEventListener('click', startWarm);
+    $('#btn-cancel-prep').addEventListener('click', () => run('cancel_prep'));
+    $('#btn-flags-restore').addEventListener('click', () => {
+      S.settings.switches = Object.fromEntries(S.catalog.flags.map((f) => [f.id, f.default]));
+      renderAll(); save();
     });
+    $('#btn-reset-cache').addEventListener('click', async () => {
+      if (!window.confirm(t('tools.resetConfirm'))) return;
+      const r = await run('reset_shaders');
+      if (r) { S.paths = r.paths; toast(r.message, 'ok'); renderAll(); }
+    });
+    $('#btn-import-save').addEventListener('click', async () => {
+      const r = await run('import_save');
+      if (r && r.imported) { toast(r.message, 'ok'); refresh(); }
+    });
+    $('#btn-clean-hkids').addEventListener('click', async () => {
+      const r = await run('clean_hkids', { restartSnipping: true });
+      if (r) { toast(t('toast.hkids', { n: r.cleaned }), 'ok'); refresh(); }
+    });
+    $('#btn-copy-report').addEventListener('click', () => copyText(sessionsReport(), 'tools.copied'));
+    $('#btn-env-copy').addEventListener('click', () => copyText($('#env-full').textContent, 'env.copied'));
+    $('#btn-env-close').addEventListener('click', () => { $('#env-modal').hidden = true; });
+    $('#env-modal').addEventListener('click', (e) => { if (e.target.id === 'env-modal') e.currentTarget.hidden = true; });
+    $('#env-modal').addEventListener('keydown', (e) => { if (e.key === 'Escape') e.currentTarget.hidden = true; });
+  }
 
-    // Segmented controls & selects
-    document.querySelectorAll('.seg-group[data-setting]').forEach((grp) => {
-      const key = grp.dataset.setting;
-      grp.querySelectorAll('.seg-btn').forEach((btn) => {
-        btn.addEventListener('click', () => {
-          if (state.settings[key] === btn.dataset.val) return;
-          persistSettings({ [key]: btn.dataset.val });
-        });
+  async function restore() {
+    const r = await run('apply_recommended');
+    if (!r) return;
+    S.settings = r.settings; S.paths = r.paths; S.tier = r.tier;
+    renderAll();
+    toast(t('toast.restored'), 'ok');
+  }
+
+  // ----------------------------------------------------------------- init
+  async function init() {
+    try {
+      S.dict = await fetch('/i18n.json').then((r) => r.json());
+    } catch (e) { S.dict = { pt: {}, en: {} }; }
+    bind();
+    try {
+      const st = await invoke('get_state');
+      Object.assign(S, {
+        catalog: st.catalog, hardware: st.hardware, settings: st.settings, recommended: st.recommended,
+        paths: st.paths, tier: st.tier, telemetry: st.telemetry, hkids: st.hkids,
+        gameRunning: st.gameRunning, prepRunning: st.prepRunning,
       });
-    });
-
-    document.querySelectorAll('select[data-select]').forEach((sel) => {
-      sel.addEventListener('change', () => {
-        persistSettings({ [sel.dataset.select]: sel.value });
-      });
-    });
-
-    // Recommended preset CTA
-    document.getElementById('btn-apply-recommended').addEventListener('click', async () => {
-      try {
-        const res = await invoke('apply_recommended');
-        state.settings = res.settings;
-        state.paths = res.paths;
-        state.tier = res.tier;
-        renderAll();
-        showToast('Preset recomendado RX 6600 8 GB aplicado e salvo!', 'ok');
-      } catch (e) {
-        showToast(e.message, 'err');
-      }
-    });
-
-    // Refresh telemetry
-    document.getElementById('btn-refresh-tel').addEventListener('click', async () => {
-      const res = await invoke('refresh_telemetry');
-      state.telemetry = res.telemetry;
-      state.hkids = res.hkids;
-      state.paths = res.paths;
-      renderAll();
-      showToast('Telemetria atualizada!', 'ok');
-    });
-
-    // Engine inputs
-    document.getElementById('btn-pick-gamedir').addEventListener('click', async () => {
-      const res = await invoke('pick_game_dir');
-      if (res.picked) {
-        state.settings = res.settings;
-        state.paths = res.paths;
-        state.tier = res.tier;
-        renderAll();
-        showToast('Pasta do jogo atualizada!', 'ok');
-      }
-    });
-
-    document.getElementById('btn-save-extra').addEventListener('click', () => {
-      const val = document.getElementById('input-extra').value.trim();
-      persistSettings({ extra: val });
-      showToast('Switches avancados salvos!', 'ok');
-    });
-
-    document.getElementById('btn-toggle-env').addEventListener('click', () => {
-      document.getElementById('env-preview').classList.toggle('hidden');
-    });
-
-    // Tools buttons
-    document.getElementById('btn-clean-hkids').addEventListener('click', async () => {
-      try {
-        const res = await invoke('clean_hkids', { restartSnipping: true });
-        state.hkids = res;
-        renderAll();
-        showToast(
-          res.cleaned > 0
-            ? `${res.cleaned} entradas AMD HKIDs limpas! Print destravado.`
-            : 'Registro AMD HKIDs ja estava limpo!',
-          'ok'
-        );
-      } catch (e) {
-        showToast(e.message, 'err');
-      }
-    });
-
-    document.getElementById('btn-import-save').addEventListener('click', async () => {
-      try {
-        const res = await invoke('import_save');
-        if (res.imported) showToast(res.message || 'Save importado!', 'ok');
-      } catch (e) {
-        showToast(e.message, 'err');
-      }
-    });
-
-    document.getElementById('btn-reset-shaders').addEventListener('click', async () => {
-      try {
-        const res = await invoke('reset_shaders');
-        state.paths = res.paths;
-        renderAll();
-        showToast(res.message, 'ok');
-      } catch (e) {
-        showToast(e.message, 'err');
-      }
-    });
-
-    document.querySelectorAll('[data-open]').forEach((btn) =>
-      btn.addEventListener('click', () => invoke('open_folder', { target: btn.dataset.open }))
-    );
+    } catch (e) { toast(e.message, 'err'); return; }
+    S.lang = resolveLang();
+    invoke('set_language', { lang: S.lang }).catch(() => {});
+    applyStatic();
+    renderAll();
+    setInterval(() => { if (!S.prepRunning) refresh(); }, 15000);
   }
 
-  async function startWarmShaders() {
-    if (state.prepRunning) return;
-    try {
-      state.prepLogLines = [];
-      await invoke('warm_shaders');
-      state.prepRunning = true;
-      renderAll();
-      showToast('Aquecimento de shaders iniciado!', 'ok');
-    } catch (e) {
-      showToast(e.message, 'err');
-    }
-  }
-
-  // ---------- Animated floating warm embers (Leila signature atmosphere) ----------
-  function initEmbers() {
-    const canvas = document.getElementById('ember-canvas');
-    const ctx = canvas.getContext('2d');
-    let w = 0, h = 0;
-    const colors = ['#ff7c4d', '#ff5474', '#ffaa66', '#e63c8c'];
-    const particles = Array.from({ length: 46 }, () => ({
-      x: Math.random(),
-      y: Math.random(),
-      r: 0.9 + Math.random() * 1.9,
-      vy: 0.00018 + Math.random() * 0.00042,
-      vx: (Math.random() - 0.5) * 0.00018,
-      alpha: 0.16 + Math.random() * 0.52,
-      phase: Math.random() * Math.PI * 2,
-      color: colors[Math.floor(Math.random() * colors.length)],
-    }));
-
-    function resize() {
-      w = canvas.width = window.innerWidth;
-      h = canvas.height = window.innerHeight;
-    }
-    resize();
-    window.addEventListener('resize', resize);
-
-    let last = 0;
-    function tick(now) {
-      requestAnimationFrame(tick);
-      if (document.hidden || state.gameRunning) return;
-      if (now - last < 32) return; // gentle 30 fps for near-zero CPU/GPU overhead
-      last = now;
-      ctx.clearRect(0, 0, w, h);
-      for (const p of particles) {
-        p.y -= p.vy;
-        p.x += p.vx + Math.sin(now * 0.0007 + p.phase) * 0.00009;
-        if (p.y < -0.02) {
-          p.y = 1.03;
-          p.x = Math.random();
-        }
-        if (p.x < -0.02) p.x = 1.02;
-        if (p.x > 1.02) p.x = -0.02;
-        const pulse = 0.65 + 0.35 * Math.sin(now * 0.0018 + p.phase);
-        ctx.globalAlpha = p.alpha * pulse;
-        ctx.fillStyle = p.color;
-        ctx.beginPath();
-        ctx.arc(p.x * w, p.y * h, p.r, 0, Math.PI * 2);
-        ctx.fill();
-      }
-      ctx.globalAlpha = 1;
-    }
-    requestAnimationFrame(tick);
-  }
-
-  // ---------- Boot ----------
-  async function boot() {
-    bindEvents();
-    initEmbers();
-    try {
-      const data = await invoke('get_state');
-      Object.assign(state, data);
-      renderAll();
-    } catch (e) {
-      showToast('Falha ao carregar estado inicial: ' + e.message, 'err');
-    }
-  }
-
-  document.addEventListener('DOMContentLoaded', boot);
+  init();
 })();

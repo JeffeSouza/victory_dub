@@ -2,13 +2,15 @@
 
 mod config;
 mod hardware;
+mod lang;
 mod runner;
 mod telemetry;
 
 use config::{
-    LauncherSettings, build_tier_plan, detect_runtime_root, inspect_paths, load_settings,
-    recommended_rx6600_preset, save_settings,
+    LauncherSettings, build_tier_plan, catalog, detect_runtime_root, inspect_paths, load_settings,
+    recommended_preset, save_settings,
 };
+use lang::tr;
 use hardware::{clean_stale_amd_hkids, detect_hardware, inspect_amd_hkids, running_victory_pids};
 use runner::{
     TaskProgress, import_save_zip, kill_running_game, launch_game_only, open_in_explorer,
@@ -33,6 +35,7 @@ use wry::http::{Response, header::CONTENT_TYPE};
 const INDEX_HTML: &str = include_str!("../ui/index.html");
 const STYLES_CSS: &str = include_str!("../ui/styles.css");
 const APP_JS: &str = include_str!("../ui/app.js");
+const I18N_JSON: &str = include_str!("../ui/i18n.json");
 
 #[derive(Debug)]
 enum UserEvent {
@@ -117,7 +120,7 @@ fn main() {
     let webview_data_dir = std::env::var_os("LOCALAPPDATA")
         .map(PathBuf::from)
         .unwrap_or_else(std::env::temp_dir)
-        .join("VictoryJeffLauncher")
+        .join("VictoryDubLauncher")
         .join("WebView2");
     let mut web_context = WebContext::new(Some(webview_data_dir));
 
@@ -128,6 +131,7 @@ fn main() {
             let (mime, body): (&str, &[u8]) = match path {
                 "/styles.css" => ("text/css; charset=utf-8", STYLES_CSS.as_bytes()),
                 "/app.js" => ("application/javascript; charset=utf-8", APP_JS.as_bytes()),
+                "/i18n.json" => ("application/json; charset=utf-8", I18N_JSON.as_bytes()),
                 _ => ("text/html; charset=utf-8", INDEX_HTML.as_bytes()),
             };
             Response::builder()
@@ -278,6 +282,8 @@ fn dispatch_ipc_command(
             let prep_running = state.prep_running.load(Ordering::Relaxed);
             Ok(json!({
                 "hardware": state.hw,
+                "catalog": catalog(),
+                "recommended": recommended_preset(&s),
                 "settings": s,
                 "paths": paths,
                 "tier": tier,
@@ -296,21 +302,26 @@ fn dispatch_ipc_command(
                     let tier = build_tier_plan(&state.runtime_root, &state.hw, &new_s);
                     Ok(json!({ "settings": new_s, "paths": paths, "tier": tier }))
                 }
-                Err(e) => Err(format!("Configuracao invalida: {e}")),
+                Err(e) => Err(format!("{}: {e}", tr("Configuração inválida", "Invalid settings"))),
             }
         }
         "apply_recommended" => {
-            let cur_dir = state.settings.lock().unwrap().game_dir.clone();
-            let rec = recommended_rx6600_preset(&cur_dir);
+            let cur = state.settings.lock().unwrap().clone();
+            let rec = recommended_preset(&cur);
             save_settings(&state.runtime_root, &rec)?;
             *state.settings.lock().unwrap() = rec.clone();
             let paths = inspect_paths(&state.runtime_root, &rec);
             let tier = build_tier_plan(&state.runtime_root, &state.hw, &rec);
             Ok(json!({ "settings": rec, "paths": paths, "tier": tier }))
         }
+        "set_language" => {
+            let en = req.payload.get("lang").and_then(|v| v.as_str()) == Some("en");
+            lang::set_english(en);
+            Ok(json!(true))
+        }
         "launch" => {
             if state.prep_running.load(Ordering::Relaxed) {
-                Err("Ja existe uma compilacao de shaders em andamento.".into())
+                Err(tr("Os shaders já estão sendo aquecidos.", "Shaders are already being warmed."))
             } else {
                 let s = state.settings.lock().unwrap().clone();
                 let _ = save_settings(&state.runtime_root, &s);
@@ -346,7 +357,7 @@ fn dispatch_ipc_command(
                                     "prep_progress",
                                     json!(TaskProgress {
                                         active: false,
-                                        phase: "Interrompido".into(),
+                                        phase: tr("Interrompido", "Stopped"),
                                         step: 0,
                                         total_steps: 2,
                                         percent: 0.0,
@@ -370,7 +381,7 @@ fn dispatch_ipc_command(
         }
         "warm_shaders" => {
             if state.prep_running.load(Ordering::Relaxed) {
-                Err("Warm Shaders ja esta rodando.".into())
+                Err(tr("Os shaders já estão sendo aquecidos.", "Shaders are already being warmed."))
             } else {
                 let s = state.settings.lock().unwrap().clone();
                 let _ = save_settings(&state.runtime_root, &s);
@@ -393,7 +404,7 @@ fn dispatch_ipc_command(
                     if let Err(err) = res {
                         send_event(&proxy_bg, "toast", json!({ "kind": "err", "message": err }));
                     } else {
-                        send_event(&proxy_bg, "toast", json!({ "kind": "ok", "message": "Shaders aquecidos e prontos!" }));
+                        send_event(&proxy_bg, "toast", json!({ "kind": "ok", "message": tr("Shaders aquecidos.", "Shaders warmed.") }));
                     }
                 });
                 Ok(json!({ "started": true }))
@@ -426,7 +437,7 @@ fn dispatch_ipc_command(
         }
         "pick_game_dir" => {
             let picked = rfd::FileDialog::new()
-                .set_title("Selecione a pasta do jogo (com game_scarlett_master.exe)")
+                .set_title(tr("Selecione a pasta do jogo", "Pick the game folder"))
                 .pick_folder();
             if let Some(folder) = picked {
                 let mut s = state.settings.lock().unwrap().clone();
@@ -442,7 +453,7 @@ fn dispatch_ipc_command(
         }
         "import_save" => {
             let picked = rfd::FileDialog::new()
-                .set_title("Selecione um save (.zip)")
+                .set_title(tr("Selecione um save (.zip)", "Pick a save (.zip)"))
                 .add_filter("Save ZIP", &["zip"])
                 .pick_file();
             if let Some(file) = picked {
@@ -464,13 +475,12 @@ fn dispatch_ipc_command(
                 "logs" => state.runtime_root.join("logs"),
                 "saves" => state.runtime_root.join("data"),
                 "ini" => state.runtime_root.join("victory.ini"),
-                "custom" => PathBuf::from(r"C:\GTA\victory-amd-jeff"),
                 _ => state.runtime_root.clone(),
             };
             open_in_explorer(&p);
             Ok(json!(true))
         }
-        other => Err(format!("Comando desconhecido: {other}")),
+        other => Err(format!("{}: {other}", tr("Comando desconhecido", "Unknown command"))),
     }
 }
 

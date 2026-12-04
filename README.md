@@ -69,6 +69,10 @@ Em relação ao victory-amd, organizado pelas "waves" de mudança (cada uma é u
 **Estabilidade do envio de comandos**
 - Port do PR #132 do [jaxe](https://github.com/eikkapine/jaxe): quando a fila de envio para esperando um frame que nunca é apresentado, depois de 2 s ela solta o comando mais antigo em vez de congelar até o jogo fechar (`VICTORY_STALL_FORCE_MS`, `0` desliga). Um travamento de mais de 5 s fica registrado no log.
 
+**Descritores inteiros (`VICTORY_RECORD_PARTS`, ligado por padrão)**
+- Portado do PR 504 do Foxhound, via PR 163 do [Darner](https://codeberg.org/TrustNo1-Coder/Darner) (GPL-3.0). A sincronização do heap de descritores trata cada registro escrito por inteiro; antes, um registro que cruzava o limite de uma página e tinha só a segunda página escrita não era copiado (textura faltando ou material errado).
+- Na RX 6600, medido dentro da mesma sessão: mediana do frame 2–5 ms menor a partir de 7k draws e frames acima de 100 ms em 9k+ de 10,7 % para 6,6 %. `=0` desliga.
+
 **Fluidez do lado da CPU (ports de dezembro)**
 - `VICTORY_TITLE_PRIORITY_MAX=0` (do [Darner](https://codeberg.org/TrustNo1-Coder/Darner)): as threads "highest" do jogo ficam em prioridade normal e param de tomar os núcleos da thread de envio. O áudio continua em prioridade máxima.
 - `VICTORY_MAP_ONCE=1` (do Foxhound / VIctory-NVIDIA): os mapeamentos de páginas anotam o que mudou para a fila de texturas de uma vez, no fim da chamada, em vez de pegar a trava a cada trecho.

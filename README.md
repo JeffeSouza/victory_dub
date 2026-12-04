@@ -29,6 +29,8 @@ O launcher tem quatro telas: **Jogar** (verificações, botão de jogar e a últ
 
 O perfil recomendado (**Gráficos › Restaurar recomendado**, e o da primeira abertura) depende do PC: em placas de até 10 GB são os valores medidos na RX 6600; em placas maiores, qualidade e resolução ficam em Auto, com sombras mais nítidas, o que é uma estimativa, não uma medição. Em RDNA3 e RDNA4 o upscaler vira FSR 4.
 
+**Atualizações:** ao abrir, o launcher consulta a última release deste repositório no GitHub. Se houver uma versão nova, aparece um aviso na tela **Jogar** com as novidades e o botão **Atualizar agora**: ele baixa o zip, confere o SHA-256, troca `victory.exe`, o launcher, `fidelityfx\`, `D3D12\`, `LICENSE` e `README.md` e reinicia. `victory.ini`, `data\` (saves), `cache\` e `logs\` não são tocados, e a versão anterior fica em `update\backup-v<versão>\`. A consulta automática pode ser desligada em **Ferramentas › Atualizações**.
+
 As configurações ficam no `victory.ini`, ao lado do launcher. Os logs de cada sessão ficam em `logs\` (`run-*.log`, `frames-*.csv` e `settings-*.txt`): anexe os três ao relatar um problema.
 
 ## O que este fork mudou

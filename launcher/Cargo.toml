@@ -2,7 +2,7 @@
 
 [package]
 name = "victory-launcher"
-version = "1.0.0"
+version = "1.0.3"
 edition = "2024"
 description = "Native desktop launcher for Victory Dub (fork of VIctory AMD)"
 
@@ -15,6 +15,9 @@ rfd = "0.18"
 winreg = "0.56"
 sysinfo = "0.40"
 chrono = "0.4"
+ureq = "3"
+zip = { version = "2", default-features = false, features = ["deflate"] }
+sha2 = "0.10"
 windows-sys = { version = "0.59", features = [
     "Win32_Foundation",
     "Win32_Graphics_Dwm",

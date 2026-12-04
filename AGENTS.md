@@ -34,7 +34,7 @@ Manual for AI coding agents working on this repository.
 
 - Commit atomically (`one commit = one change`) as `Jeffe <13854363+JeffeSouza@users.noreply.github.com>` (the repo's local `git config`; do not override it with `--author`). Never commit under `RAZDA4A XEN` or a personal e-mail address. End messages with the `Co-Authored-By` trailer of the agent.
 - Push only when the user asks. Force-push only with explicit approval.
-- Releases are made only when the user asks: `gh release create vX.Y.Z` on `JeffeSouza/victory_dub` with one zip holding `victory.exe`, `Victory-Dub-Launcher.exe` (the built `victory-launcher.exe`, renamed), `fidelityfx\`, `D3D12\`, `LICENSE` and `README.md`. Put the zip's SHA-256 in the release notes.
+- Releases are made only when the user asks: `gh release create vX.Y.Z` on `JeffeSouza/victory_dub` with one zip holding `victory.exe`, `Victory-Dub-Launcher.exe` (the built `victory-launcher.exe`, renamed), `fidelityfx\`, `D3D12\`, `LICENSE` and `README.md`, all inside one top folder (`Victory-Dub-vX.Y.Z\`). Put the zip's SHA-256 in the release notes. Before building the launcher for a release, set `version` in `launcher/Cargo.toml` to the tag: the launcher's updater (`launcher/src/updater.rs`) offers any release whose tag is newer than that version, and installs only after the zip matches the SHA-256 GitHub reports (or, failing that, the one in the notes).
 
 ## Commands
 
@@ -105,7 +105,7 @@ Known policy failures that predate this fork's work (do not "fix" them by deleti
 | Graphics heap twin | `crates/victory-gpu/src/heap_twin.rs`, `crates/victory-hle/src/modules/xmem.rs` | `VICTORY_HEAP_TWIN` |
 | Shader cache | `crates/victory-gpu/src/shader_cache.rs` | `VSH2` entries |
 | Shader translator | `crates/victory-shader/src/structure.rs`, `emit/lower.rs`, `emit/mod.rs` | Any change touches every shader |
-| Launcher | `launcher/src/config.rs`, `launcher/catalog/switches.json`, `launcher/ui/` | Writes `victory.ini`; the switch catalog (texts in PT/EN, status, measured effect) feeds the Flags screen and the base env; UI texts live in `ui/i18n.json`; the Extra box is applied last. `launcher_switches_are_read` (xtask) fails if the launcher sets a `VICTORY_*` the runtime does not read |
+| Launcher | `launcher/src/config.rs`, `launcher/catalog/switches.json`, `launcher/ui/`, `launcher/src/updater.rs` | Writes `victory.ini`; the switch catalog (texts in PT/EN, status, measured effect) feeds the Flags screen and the base env; UI texts live in `ui/i18n.json`; the Extra box is applied last. `launcher_switches_are_read` (xtask) fails if the launcher sets a `VICTORY_*` the runtime does not read |
 
 ## Documentation
 

@@ -120,6 +120,8 @@ pub struct LauncherSettings {
     pub prompts: String,
     pub skip_intro: String,
     pub ultrawide: String,
+    /// `On`: look for a newer release on GitHub when the launcher opens.
+    pub update_check: String,
     /// Catalog switch id -> on.
     pub switches: BTreeMap<String, bool>,
     /// Free `KEY=VALUE;...` pairs, applied last.
@@ -156,6 +158,7 @@ impl Default for LauncherSettings {
             prompts: "PC Keys".into(),
             skip_intro: "On".into(),
             ultrawide: "Off".into(),
+            update_check: "On".into(),
             switches: catalog().defaults(),
             extra: String::new(),
         }
@@ -303,6 +306,7 @@ fn parse_ini(content: &str) -> LauncherSettings {
             "Prompts" => s.prompts = v,
             "SkipIntro" => s.skip_intro = v,
             "Ultrawide" => s.ultrawide = v,
+            "UpdateCheck" => s.update_check = v,
             "Switches" => {
                 listed = Some(
                     v.split(',')
@@ -414,6 +418,7 @@ fn render_ini(s: &LauncherSettings) -> String {
         format!("Prompts={}", s.prompts),
         format!("SkipIntro={}", s.skip_intro),
         format!("Ultrawide={}", s.ultrawide),
+        format!("UpdateCheck={}", s.update_check),
         format!("Switches={}", on.join(",")),
         format!("Extra={}", s.extra.trim()),
     ];
@@ -456,6 +461,7 @@ pub fn recommended_preset(current: &LauncherSettings, hw: &HardwareInfo) -> Laun
     let mut s = LauncherSettings {
         game_dir: current.game_dir.clone(),
         language: current.language.clone(),
+        update_check: current.update_check.clone(),
         extra: current.extra.clone(),
         ..LauncherSettings::default()
     };

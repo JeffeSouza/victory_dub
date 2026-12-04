@@ -7,6 +7,22 @@
   <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
+<div class="splash" id="splash" role="status" aria-live="polite">
+  <div class="splash-card">
+    <svg class="splash-mark" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5l8 14 8-14"/><path d="M9 5h6"/></svg>
+    <div class="splash-name">Victory Dub</div>
+    <div class="splash-bar"><span></span></div>
+    <div class="splash-text" id="splash-text">Carregando…</div>
+  </div>
+</div>
+<script>
+  (function () {
+    var l = null;
+    try { l = localStorage.getItem('vd.lang'); } catch (e) {}
+    if (!l) l = (navigator.language || 'pt').toLowerCase().indexOf('pt') === 0 ? 'pt' : 'en';
+    if (l === 'en') document.getElementById('splash-text').textContent = 'Loading…';
+  })();
+</script>
 <div class="app">
 
   <header class="titlebar" id="titlebar">
@@ -55,6 +71,17 @@
 
       <!-- PLAY -->
       <section class="view active" id="view-play">
+        <div class="update-banner" id="update-banner" hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>
+          <div class="update-banner-text">
+            <strong id="update-banner-title"></strong>
+            <span class="muted small" id="update-banner-sub"></span>
+          </div>
+          <div class="btn-row">
+            <button type="button" class="btn btn-sm" data-update-open data-i18n="update.notes"></button>
+            <button type="button" class="btn btn-sm btn-primary" data-update-install data-i18n="update.install"></button>
+          </div>
+        </div>
         <div class="row">
           <section class="card hero">
             <div class="hero-head">
@@ -190,6 +217,27 @@
 
         <section class="card">
           <div class="card-head">
+            <div>
+              <h2 class="h2" data-i18n="update.title"></h2>
+              <span class="muted small" data-i18n="update.help"></span>
+            </div>
+            <div class="btn-row nowrap">
+              <button type="button" class="btn btn-sm" id="btn-update-check" data-i18n="update.check"></button>
+              <button type="button" class="btn btn-sm" id="btn-update-page" data-i18n="update.page"></button>
+            </div>
+          </div>
+          <div class="update-grid">
+            <div class="kv"><span class="muted" data-i18n="update.installed"></span><span class="mono" id="update-current"></span></div>
+            <div class="kv"><span class="muted" data-i18n="update.latest"></span><span id="update-latest">—</span></div>
+            <label class="kv switch-row">
+              <span class="muted" data-i18n="update.auto"></span>
+              <button type="button" class="switch" role="switch" id="sw-update-check" aria-checked="true" data-i18n-aria="update.auto"></button>
+            </label>
+          </div>
+        </section>
+
+        <section class="card">
+          <div class="card-head">
             <h2 class="h2" data-i18n="tools.sessions"></h2>
             <div class="btn-row">
               <button type="button" class="btn btn-sm" data-open-folder="logs" data-i18n="tools.openLogs"></button>
@@ -225,6 +273,31 @@
       </div>
     </div>
     <pre class="env-full mono" id="env-full"></pre>
+  </div>
+</div>
+
+<div class="modal" id="update-modal" hidden>
+  <div class="modal-card update-card" role="dialog" aria-modal="true" aria-labelledby="update-modal-title">
+    <div class="card-head">
+      <div>
+        <h2 class="h2" id="update-modal-title"></h2>
+        <span class="muted small" id="update-modal-sub"></span>
+      </div>
+      <div class="btn-row">
+        <button type="button" class="btn btn-sm" id="btn-update-page2" data-i18n="update.page"></button>
+        <button type="button" class="btn btn-sm" id="btn-update-close" data-i18n="env.close"></button>
+      </div>
+    </div>
+    <div class="update-notes" id="update-notes"></div>
+    <div class="progress-box" id="update-box" hidden>
+      <div class="progress-head"><span id="update-phase"></span><span id="update-pct"></span></div>
+      <div class="bar"><div class="bar-fill" id="update-bar"></div></div>
+      <div class="progress-detail mono" id="update-detail"></div>
+    </div>
+    <div class="update-foot">
+      <span class="muted small" data-i18n="update.keeps"></span>
+      <button type="button" class="btn btn-primary" data-update-install data-i18n="update.install"></button>
+    </div>
   </div>
 </div>
 

@@ -30,6 +30,11 @@
       if (p.paths) S.paths = p.paths;
       renderAll();
     } else if (evt.kind === 'toast') toast(p.message, p.kind || 'ok');
+    else if (evt.kind === 'update_progress') onUpdateProgress(p);
+    else if (evt.kind === 'update_done') { toast(t('update.done', { v: p.tag }), 'ok'); }
+    else if (evt.kind === 'update_failed') {
+      S.updating = false; $('#update-box').hidden = true; renderUpdate(); toast(p.message, 'err');
+    }
   };
 
   // ---------------------------------------------------------------- state
@@ -38,6 +43,7 @@
     catalog: { flags: [], base: [], categories: [] },
     hardware: null, settings: null, recommended: null, cardTier: 'small', recommendedMeasured: true, paths: null, tier: null,
     telemetry: null, hkids: { stale_count: 0 }, gameRunning: false, prepRunning: false,
+    release: null, releaseState: 'idle', updating: false, version: '',
     view: 'play', flagCat: 'all', flagStatus: 'all', search: '',
   };
   const STATUSES = ['rec', 'base', 'exp', 'flat', 'risk', 'diag'];
@@ -94,6 +100,7 @@
     $$('[data-i18n-aria]').forEach((el) => el.setAttribute('aria-label', t(el.dataset.i18nAria)));
     $$('[data-i18n-placeholder]').forEach((el) => el.setAttribute('placeholder', t(el.dataset.i18nPlaceholder)));
     $$('#lang-group button').forEach((b) => b.classList.toggle('active', b.dataset.lang === S.lang));
+    try { localStorage.setItem('vd.lang', S.lang); } catch (e) {}
   }
   function setLang(lang) {
     S.settings.language = lang;
@@ -135,6 +142,7 @@
     renderGraphics();
     renderFlags();
     renderTools();
+    renderUpdate();
   }
 
   function renderHardware() {
@@ -603,26 +611,156 @@
     toast(t('toast.restored'), 'ok');
   }
 
+  // -------------------------------------------------------------- updates
+  // Release notes are Markdown; only what they use is rendered: headings,
+  // lists, code blocks, inline code, bold.
+  function mdInline(text) {
+    return esc(text)
+      .replace(/`([^`]+)`/g, '<code>$1</code>')
+      .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+  }
+  function renderMarkdown(md) {
+    const out = [];
+    let list = null, code = null;
+    const closeList = () => { if (list) { out.push(`</${list}>`); list = null; } };
+    for (const raw of String(md || '').replace(/\r/g, '').split('\n')) {
+      if (raw.startsWith('```')) {
+        if (code) { out.push(`<pre>${esc(code.join('\n'))}</pre>`); code = null; } else { closeList(); code = []; }
+        continue;
+      }
+      if (code) { code.push(raw); continue; }
+      const line = raw.trim();
+      let m;
+      if (!line) { closeList(); continue; }
+      if ((m = line.match(/^#{1,6}\s+(.*)$/))) { closeList(); out.push(`<h3>${mdInline(m[1])}</h3>`); continue; }
+      if ((m = line.match(/^[-*]\s+(.*)$/))) {
+        if (list !== 'ul') { closeList(); out.push('<ul>'); list = 'ul'; }
+        out.push(`<li>${mdInline(m[1])}</li>`); continue;
+      }
+      if ((m = line.match(/^\d+\.\s+(.*)$/))) {
+        if (list !== 'ol') { closeList(); out.push('<ol>'); list = 'ol'; }
+        out.push(`<li>${mdInline(m[1])}</li>`); continue;
+      }
+      closeList();
+      out.push(`<p>${mdInline(line)}</p>`);
+    }
+    closeList();
+    if (code) out.push(`<pre>${esc(code.join('\n'))}</pre>`);
+    return out.join('');
+  }
+
+  function renderUpdate() {
+    const r = S.release;
+    const newer = !!(r && r.newer);
+    $('#update-current').textContent = S.version || '—';
+    let latest = '—';
+    if (S.releaseState === 'checking') latest = t('update.checking');
+    else if (S.releaseState === 'failed') latest = t('update.failedCheck');
+    else if (r) latest = newer ? r.latest : t('update.upToDate', { v: r.latest });
+    $('#update-latest').textContent = latest;
+    $('#update-latest').className = newer ? 'kicker info' : '';
+    $('#sw-update-check').setAttribute('aria-checked', String(S.settings.updateCheck !== 'Off'));
+    $('#btn-update-check').disabled = S.releaseState === 'checking' || S.updating;
+
+    $('#update-banner').hidden = !newer;
+    if (newer) {
+      $('#update-banner-title').textContent = t('update.available', { v: r.latest });
+      $('#update-banner-sub').textContent = t('update.youHave', { cur: S.version });
+      $('#update-modal-title').textContent = r.name || r.latest;
+      $('#update-modal-sub').textContent = t('update.modalSub', { cur: S.version, mb: num(r.assetSize / 1048576, 0) });
+    }
+    $$('[data-update-install]').forEach((b) => { b.disabled = !newer || S.updating; });
+  }
+
+  async function checkUpdate(manual) {
+    S.releaseState = 'checking'; renderUpdate();
+    try {
+      S.release = await invoke('check_update');
+      S.releaseState = 'done';
+      if (manual && !S.release.newer) toast(t('update.none'), 'ok');
+    } catch (e) {
+      S.releaseState = 'failed';
+      if (manual) toast(e.message, 'err');
+    }
+    renderUpdate();
+  }
+
+  function openUpdateModal() {
+    if (!S.release) return;
+    $('#update-notes').innerHTML = renderMarkdown(S.release.notes);
+    renderUpdate();
+    $('#update-modal').hidden = false;
+  }
+
+  async function installUpdate() {
+    if (!S.release || !S.release.newer || S.updating) return;
+    if (S.gameRunning) { toast(t('update.closeGame'), 'err'); return; }
+    if (!window.confirm(t('update.confirm', { v: S.release.latest }))) return;
+    if ($('#update-modal').hidden) openUpdateModal();
+    const r = await run('install_update');
+    if (!r) return;
+    S.updating = true;
+    onUpdateProgress({ phase: t('update.checking'), percent: 0, detail: '' });
+    renderUpdate();
+  }
+
+  function onUpdateProgress(p) {
+    $('#update-box').hidden = false;
+    $('#update-phase').textContent = p.phase || '';
+    $('#update-pct').textContent = `${Math.round(p.percent || 0)}%`;
+    $('#update-bar').style.width = `${Math.max(0, Math.min(100, p.percent || 0))}%`;
+    $('#update-detail').textContent = p.detail || '';
+  }
+
+  function bindUpdate() {
+    $('#btn-update-check').addEventListener('click', () => checkUpdate(true));
+    $('#btn-update-page').addEventListener('click', () => run('open_release_page'));
+    $('#btn-update-page2').addEventListener('click', () => run('open_release_page'));
+    $$('[data-update-open]').forEach((b) => b.addEventListener('click', openUpdateModal));
+    $$('[data-update-install]').forEach((b) => b.addEventListener('click', installUpdate));
+    $('#sw-update-check').addEventListener('click', (e) => {
+      e.preventDefault();
+      setSetting('updateCheck', S.settings.updateCheck === 'Off' ? 'On' : 'Off');
+    });
+    $('#btn-update-close').addEventListener('click', () => { if (!S.updating) $('#update-modal').hidden = true; });
+    $('#update-modal').addEventListener('click', (e) => {
+      if (e.target.id === 'update-modal' && !S.updating) e.currentTarget.hidden = true;
+    });
+    $('#update-modal').addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && !S.updating) e.currentTarget.hidden = true;
+    });
+  }
+
   // ----------------------------------------------------------------- init
+  function hideSplash() {
+    const sp = $('#splash');
+    if (!sp) return;
+    sp.classList.add('done');
+    setTimeout(() => sp.remove(), 300);
+  }
   async function init() {
     try {
       S.dict = await fetch('/i18n.json').then((r) => r.json());
     } catch (e) { S.dict = { pt: {}, en: {} }; }
     bind();
+    bindUpdate();
     try {
       const st = await invoke('get_state');
       Object.assign(S, {
         catalog: st.catalog, hardware: st.hardware, settings: st.settings, recommended: st.recommended,
         cardTier: st.cardTier, recommendedMeasured: st.recommendedMeasured,
         paths: st.paths, tier: st.tier, telemetry: st.telemetry, hkids: st.hkids,
-        gameRunning: st.gameRunning, prepRunning: st.prepRunning,
+        gameRunning: st.gameRunning, prepRunning: st.prepRunning, version: st.version,
       });
-    } catch (e) { toast(e.message, 'err'); return; }
+    } catch (e) { hideSplash(); toast(e.message, 'err'); return; }
     S.lang = resolveLang();
     invoke('set_language', { lang: S.lang }).catch(() => {});
     applyStatic();
     renderAll();
-    setInterval(() => { if (!S.prepRunning) refresh(); }, 15000);
+    hideSplash();
+    if (S.settings.updateCheck !== 'Off') checkUpdate(false);
+    // While the game runs its logs grow every second; the game's exit event brings fresh telemetry.
+    setInterval(() => { if (!S.prepRunning && !S.gameRunning) refresh(); }, 15000);
   }
 
   init();

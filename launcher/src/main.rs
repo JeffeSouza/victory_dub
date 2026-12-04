@@ -5,6 +5,7 @@ mod hardware;
 mod lang;
 mod runner;
 mod telemetry;
+mod updater;
 
 use config::{
     CardTier, LauncherSettings, build_tier_plan, catalog, detect_runtime_root, inspect_paths, load_settings,
@@ -73,13 +74,18 @@ struct AppState {
     settings: Mutex<LauncherSettings>,
     prep_cancel: Arc<AtomicBool>,
     prep_running: Arc<AtomicBool>,
+    release: Mutex<Option<updater::ReleaseInfo>>,
+    updating: AtomicBool,
 }
 
 fn main() {
     let runtime_root = detect_runtime_root();
     let hw = detect_hardware();
-    // Auto-clean stale AMD HKIDs on launcher startup so Snipping Tool never freezes
-    let _ = clean_stale_amd_hkids(false);
+    // Auto-clean stale AMD HKIDs so Snipping Tool never freezes; off the
+    // startup path, as it lists every process twice.
+    std::thread::spawn(|| {
+        let _ = clean_stale_amd_hkids(false);
+    });
     let mut settings = load_settings(&runtime_root);
     // First run: start from the profile recommended for this PC.
     if !runtime_root.join("victory.ini").exists() {
@@ -92,6 +98,8 @@ fn main() {
         settings: Mutex::new(settings),
         prep_cancel: Arc::new(AtomicBool::new(false)),
         prep_running: Arc::new(AtomicBool::new(false)),
+        release: Mutex::new(None),
+        updating: AtomicBool::new(false),
     });
 
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
@@ -129,7 +137,7 @@ fn main() {
     let mut web_context = WebContext::new(Some(webview_data_dir));
 
     let webview = WebViewBuilder::new_with_web_context(&mut web_context)
-        .with_background_color((11, 7, 14, 255))
+        .with_background_color((13, 16, 21, 255))
         .with_custom_protocol("app".into(), |_id, request| {
             let path = request.uri().path();
             let (mime, body): (&str, &[u8]) = match path {
@@ -296,7 +304,8 @@ fn dispatch_ipc_command(
                 "telemetry": telemetry,
                 "hkids": hkids,
                 "gameRunning": game_running,
-                "prepRunning": prep_running
+                "prepRunning": prep_running,
+                "version": format!("v{}", updater::CURRENT)
             }))
         }
         "save_settings" => {
@@ -474,6 +483,58 @@ fn dispatch_ipc_command(
             let s = state.settings.lock().unwrap().clone();
             let paths = inspect_paths(&state.runtime_root, &s);
             Ok(json!({ "message": msg, "paths": paths }))
+        }
+        "check_update" => {
+            let info = updater::check_latest()?;
+            *state.release.lock().unwrap() = Some(info.clone());
+            Ok(json!(info))
+        }
+        "install_update" => {
+            if !running_victory_pids().is_empty() {
+                return Err(tr("Feche o jogo antes de atualizar.", "Close the game before updating."));
+            }
+            if state.prep_running.load(Ordering::Relaxed) {
+                return Err(tr("Espere o aquecimento de shaders terminar.", "Wait for the shader warm-up to finish."));
+            }
+            let Some(info) = state.release.lock().unwrap().clone() else {
+                return Err(tr("Procure a atualização primeiro.", "Check for the update first."));
+            };
+            if state.updating.swap(true, Ordering::SeqCst) {
+                return Err(tr("A atualização já está em andamento.", "The update is already running."));
+            }
+            let proxy_bg = proxy.clone();
+            let state_bg = state.clone();
+            std::thread::spawn(move || {
+                let res = updater::install(&state_bg.runtime_root, &info, |p| {
+                    send_event(&proxy_bg, "update_progress", json!(p))
+                });
+                match res {
+                    Ok(tag) => {
+                        send_event(&proxy_bg, "update_done", json!({ "tag": tag }));
+                        std::thread::sleep(Duration::from_millis(1500));
+                        updater::restart(&state_bg.runtime_root);
+                        let _ = proxy_bg.send_event(UserEvent::WindowCmd(WindowAction::Close));
+                    }
+                    Err(err) => {
+                        state_bg.updating.store(false, Ordering::SeqCst);
+                        send_event(&proxy_bg, "update_failed", json!({ "message": err }));
+                    }
+                }
+            });
+            Ok(json!({ "started": true }))
+        }
+        "open_release_page" => {
+            let page = state
+                .release
+                .lock()
+                .unwrap()
+                .as_ref()
+                .map(|r| r.page.clone())
+                .unwrap_or_else(|| "https://github.com/JeffeSouza/victory_dub/releases".into());
+            if page.starts_with("https://github.com/") {
+                open_in_explorer(std::path::Path::new(&page));
+            }
+            Ok(json!(true))
         }
         "open_folder" => {
             let target = req.payload.get("target").and_then(|v| v.as_str()).unwrap_or("root");

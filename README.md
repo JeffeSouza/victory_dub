@@ -73,6 +73,12 @@ Em relação ao victory-amd, organizado pelas "waves" de mudança (cada uma é u
 - Portado do PR 504 do Foxhound, via PR 163 do [Darner](https://codeberg.org/TrustNo1-Coder/Darner) (GPL-3.0). A sincronização do heap de descritores trata cada registro escrito por inteiro; antes, um registro que cruzava o limite de uma página e tinha só a segunda página escrita não era copiado (textura faltando ou material errado).
 - Na RX 6600, medido dentro da mesma sessão: mediana do frame 2–5 ms menor a partir de 7k draws e frames acima de 100 ms em 9k+ de 10,7 % para 6,6 %. `=0` desliga.
 
+**Regiões grandes pela onda inteira (`VICTORY_WIDE_REGION`, ligado por padrão)**
+- No tradutor de shaders: num compute shader, os desvios por lane que cercam regiões grandes (500 blocos ou mais) e quase todas escalares (80 % ou mais, `VICTORY_WIDE_REGION_SCALAR=<percent>`) são tomados pela onda inteira, como o console faz. Antes, o driver da AMD compilava essas regiões como divergentes.
+- Dos 25.790 programas do jogo, muda só um: a ativação de raios das sondas de tela, o shader de compute mais pesado da cidade. No Radeon GPU Analyzer (gfx1032), o ISA caiu de 1,1 MB para 0,55 MB e o scratch de 5,5 para 3,5 KB por lane. Na RX 6600, na cidade pesada, o tempo dele na placa caiu de 4,56 para 2,08 ms por frame (mediana de duas sessões), sem falha visual.
+- Sem o filtro de 80 % escalar, a mudança pegava 741 computes e nenhum ficava menor; por isso o filtro.
+- `VICTORY_WIDE_REGION=0` no Extra desliga; `=<blocos>` muda o mínimo. A chave faz parte do cache de shaders: ligar, desligar ou mudar o valor exige rodar **Aquecer shaders** de novo. Não age em placas que rodam wave64 como duas ondas de 32.
+
 **Fluidez do lado da CPU (ports de dezembro)**
 - `VICTORY_TITLE_PRIORITY_MAX=0` (do [Darner](https://codeberg.org/TrustNo1-Coder/Darner)): as threads "highest" do jogo ficam em prioridade normal e param de tomar os núcleos da thread de envio. O áudio continua em prioridade máxima.
 - `VICTORY_MAP_ONCE=1` (do Foxhound / VIctory-NVIDIA): os mapeamentos de páginas anotam o que mudou para a fila de texturas de uma vez, no fim da chamada, em vez de pegar a trava a cada trecho.
@@ -89,7 +95,7 @@ Em relação ao victory-amd, organizado pelas "waves" de mudança (cada uma é u
 Na RX 6600 com 32 GB de RAM, sem frame generation e sem baixar a qualidade:
 
 - Áreas leves e médias: perto de 30 FPS.
-- Área pesada da cidade (8 a 9 mil draws por frame): **cerca de 15 a 22 FPS**. A GPU passa uns 45 ms por frame trabalhando, espalhados por mais de mil shaders do próprio jogo. A parte da camada que dava para cortar (barreiras, leitura pela PCIe) já foi medida e reduzida. A checagem dos argumentos das chamadas indiretas (~3 ms) é obrigatória: sem ela a placa trava. O shader mais pesado (~3 ms, iluminação indireta) já é enorme no console e não tem conserto barato. O resto é o trabalho do jogo nessa placa.
+- Área pesada da cidade (8 a 9 mil draws por frame): **cerca de 15 a 22 FPS**. A GPU passa uns 45 ms por frame trabalhando, espalhados por mais de mil shaders do próprio jogo. A parte da camada que dava para cortar (barreiras, leitura pela PCIe) já foi medida e reduzida. A checagem dos argumentos das chamadas indiretas (~3 ms) é obrigatória: sem ela a placa trava. O shader mais pesado (iluminação indireta) caiu de ~4,5 para ~2 ms com `VICTORY_WIDE_REGION` (acima). O resto é o trabalho do jogo nessa placa.
 - Frame generation (FSR 3) dobra os quadros exibidos, mas não muda o tempo de cada quadro real.
 
 ## Switches úteis

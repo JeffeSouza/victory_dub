@@ -469,11 +469,16 @@ pub(crate) fn sync_heaps() {
             let taken = written.take(start as usize, end as usize);
             phase.end();
             spent[0] += since(began);
-            for (range_from, range_end) in taken {
-                let mut page = range_from & !(crate::watch::PAGE - 1);
-                while page < range_end {
-                    parts.push((page.max(range_from), (page + crate::watch::PAGE).min(range_end), false));
-                    page += crate::watch::PAGE;
+            if record_parts() {
+                // Whole records, each in one part only (`VICTORY_RECORD_PARTS`).
+                parts = sync_record_parts(taken, start as usize, step, mirrored_count).into_iter().map(|(a, b)| (a, b, false)).collect();
+            } else {
+                for (range_from, range_end) in taken {
+                    let mut page = range_from & !(crate::watch::PAGE - 1);
+                    while page < range_end {
+                        parts.push((page.max(range_from), (page + crate::watch::PAGE).min(range_end), false));
+                        page += crate::watch::PAGE;
+                    }
                 }
             }
         }
@@ -850,6 +855,57 @@ pub(crate) fn sync_line(frames: f64) {
         split[3] / 1e6 / frames,
         split[4] / 1e6 / frames
     );
+}
+
+/// `VICTORY_RECORD_PARTS` (on by default, `=0` turns it off; Foxhound PR 504, by way of
+/// Darner PR 163, GPL-3.0): the written ranges are looked at as whole records
+/// ([`sync_record_parts`]). Cut at watch pages, a record that crosses a page's
+/// start was left to the part holding its first byte, and when only its
+/// second page was written that part did not exist: the record was never
+/// mirrored (a missing texture or a wrong material). Renderer port 2 plans
+/// its own parts and is left as it is. Two in-run A/B sessions on the
+/// RX 6600: 2-5 ms lower frame median from 7k draws up, fewer frames over
+/// 100 ms at 9k+, no cost in lighter areas.
+#[cfg(windows)]
+fn record_parts() -> bool {
+    #[cfg(feature = "diagnostics")]
+    if let Some(on) = crate::ab::pick("VICTORY_RECORD_PARTS") {
+        return on;
+    }
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("VICTORY_RECORD_PARTS").is_none_or(|v| v != "0"))
+}
+
+/// The parts of a heap to look at for the written byte ranges `taken`: the
+/// records (of `step` bytes from `start`, the first `count`) any of them
+/// touches, each in exactly one part. A part is a run of whole records within
+/// one watch page, or a single record that crosses a page boundary, so that a
+/// failed read of one page cannot hide the records of its neighbour.
+/// Ported from Foxhound PR 504 (GPL-3.0), as Darner took it.
+#[cfg(windows)]
+fn sync_record_parts(mut taken: Vec<(usize, usize)>, start: usize, step: u64, count: u32) -> Vec<(usize, usize)> {
+    if !taken.is_sorted_by_key(|part| part.0) {
+        taken.sort_unstable();
+    }
+    let mut parts = Vec::new();
+    // The first record no part has yet: written ranges may overlap.
+    let mut next = 0;
+    for (from, to) in taken {
+        if from >= to {
+            continue;
+        }
+        let slots = changed_slots(from, to, start, step, count);
+        let mut index = slots.start.max(next);
+        while index < slots.end {
+            let at = start + (index * step) as usize;
+            let left = crate::watch::PAGE - at % crate::watch::PAGE;
+            let n = (left as u64 / step).max(1).min(slots.end - index);
+            parts.push((at, at + (n * step) as usize));
+            index += n;
+        }
+        next = next.max(slots.end);
+    }
+    parts
 }
 
 /// Title descriptor slots in a changed byte range that have host counterparts.
@@ -2471,6 +2527,39 @@ mod tests {
         assert!(crate::memory::has_heap(key));
         assert_eq!(slot::<extern "system" fn(This) -> u32>(h, 0x10)(h), 0);
         assert!(!crate::memory::has_heap(key), "released with its heap");
+    }
+
+    /// Written ranges become parts of whole records, each record touched in
+    /// exactly one part, none across a watch page unless it is one record
+    /// (Foxhound PR 504, Darner PR 163).
+    #[cfg(windows)]
+    #[test]
+    fn dirty_parts_cover_only_touched_records_once() {
+        let page = crate::watch::PAGE;
+        for step in [16usize, 32] {
+            for offset in [0usize, 1, 8, step - 1] {
+                let start = page - offset;
+                let count = page / step + 3;
+                let end = start + count * step;
+                let dirty = vec![(end - 1, end + 1), (start + 1, start + 2), (start + 5, start + 8), (2 * page - 1, 2 * page + 1)];
+                let expected: Vec<_> = (0..count)
+                    .filter(|i| dirty.iter().any(|&(a, b)| a < start + (i + 1) * step && start + i * step < b))
+                    .collect();
+                let mut seen = Vec::new();
+                for (a, b) in super::sync_record_parts(dirty, start, step as u64, count as u32) {
+                    assert_eq!(((a - start) % step, (b - start) % step), (0, 0));
+                    assert!(a / page == (b - 1) / page || b - a == step);
+                    seen.extend((a - start) / step..(b - start) / step);
+                }
+                assert_eq!(seen, expected);
+            }
+        }
+        // A write limited to the first byte of the second page: only the
+        // record that crosses into it, once.
+        for step in [16usize, 32] {
+            let start = page - 8;
+            assert_eq!(super::sync_record_parts(vec![(page, page + 1)], start, step as u64, 4), vec![(start, start + step)]);
+        }
     }
 
     #[test]

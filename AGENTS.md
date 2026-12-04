@@ -105,7 +105,7 @@ Known policy failures that predate this fork's work (do not "fix" them by deleti
 | Graphics heap twin | `crates/victory-gpu/src/heap_twin.rs`, `crates/victory-hle/src/modules/xmem.rs` | `VICTORY_HEAP_TWIN` |
 | Shader cache | `crates/victory-gpu/src/shader_cache.rs` | `VSH2` entries |
 | Shader translator | `crates/victory-shader/src/structure.rs`, `emit/lower.rs`, `emit/mod.rs` | Any change touches every shader |
-| Launcher | `launcher/src/config.rs`, `launcher/ui/` | Writes `victory.ini`; the Extra box is appended last |
+| Launcher | `launcher/src/config.rs`, `launcher/catalog/switches.json`, `launcher/ui/` | Writes `victory.ini`; the switch catalog (texts in PT/EN, status, measured effect) feeds the Flags screen and the base env; UI texts live in `ui/i18n.json`; the Extra box is applied last. `launcher_switches_are_read` (xtask) fails if the launcher sets a `VICTORY_*` the runtime does not read |
 
 ## Documentation
 

@@ -82,6 +82,34 @@ fn documented_switches_are_read() {
     );
 }
 
+/// Every `VICTORY_*` the launcher sets (its switch catalog and the plan in
+/// `config.rs`) is read by the runtime: the launcher's own files are left out
+/// of the search, since they hold the names they set.
+#[test]
+fn launcher_switches_are_read() {
+    let root = crate::workspace_root();
+    let mut set = BTreeSet::new();
+    for path in ["launcher/catalog/switches.json", "launcher/src/config.rs"] {
+        let text = std::fs::read_to_string(root.join(path)).unwrap();
+        // config.rs's tests name made-up switches.
+        let code = text.split("#[cfg(test)]").next().unwrap_or_default();
+        set.extend(names(code));
+    }
+    let files = crate::policy::list_files(&root, false).unwrap();
+    let sources: Vec<String> = files
+        .iter()
+        .filter(|p| p.ends_with(".rs") && !p.starts_with("xtask/") && !p.starts_with("launcher/"))
+        .filter_map(|p| std::fs::read_to_string(root.join(p)).ok())
+        .collect();
+    assert!(set.len() > 50, "too few VICTORY_* names in the launcher");
+    let dead = unread(&set, &sources);
+    assert!(
+        dead.is_empty(),
+        "switches the launcher sets but no runtime source reads: {}",
+        dead.join(", ")
+    );
+}
+
 #[test]
 fn finds_whole_names_only() {
     let text =

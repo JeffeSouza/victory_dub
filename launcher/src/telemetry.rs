@@ -7,9 +7,12 @@
 //! routes rather than measuring a change.
 
 use serde::Serialize;
+use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
+use std::time::SystemTime;
 
 /// Frames with fewer draws are loading screens and menus.
 const GAMEPLAY_DRAWS: u32 = 100;
@@ -81,7 +84,7 @@ pub fn load_telemetry(root: &Path) -> TelemetrySummary {
     let recent: Vec<SessionMetric> = stamps
         .iter()
         .take(10)
-        .filter_map(|(stamp, csv)| parse_session(&logs_dir, stamp, csv))
+        .filter_map(|(stamp, csv)| cached_session(&logs_dir, stamp, csv))
         .take(6)
         .collect();
     TelemetrySummary {
@@ -89,6 +92,36 @@ pub fn load_telemetry(root: &Path) -> TelemetrySummary {
         recent,
         total_sessions,
     }
+}
+
+/// Length and change time of a file: a session is read again only when one
+/// of its files changed. A long session's run log reaches hundreds of MB,
+/// and reading it on every refresh froze the launcher.
+type FileStamp = Option<(u64, SystemTime)>;
+
+fn file_stamp(path: &Path) -> FileStamp {
+    let m = fs::metadata(path).ok()?;
+    Some((m.len(), m.modified().ok()?))
+}
+
+type SessionKey = (FileStamp, FileStamp, FileStamp);
+
+fn cached_session(logs_dir: &Path, stamp: &str, csv_path: &Path) -> Option<SessionMetric> {
+    static CACHE: OnceLock<Mutex<HashMap<String, (SessionKey, Option<SessionMetric>)>>> = OnceLock::new();
+    let key = (
+        file_stamp(csv_path),
+        file_stamp(&logs_dir.join(format!("run-{stamp}.log"))),
+        file_stamp(&logs_dir.join(format!("settings-{stamp}.txt"))),
+    );
+    let cache = CACHE.get_or_init(Default::default);
+    if let Some((k, v)) = cache.lock().unwrap().get(stamp)
+        && *k == key
+    {
+        return v.clone();
+    }
+    let parsed = parse_session(logs_dir, stamp, csv_path);
+    cache.lock().unwrap().insert(stamp.to_string(), (key, parsed.clone()));
+    parsed
 }
 
 fn parse_session(logs_dir: &Path, stamp: &str, csv_path: &Path) -> Option<SessionMetric> {
@@ -174,7 +207,15 @@ struct RunLog {
 fn parse_run_log(path: &Path) -> RunLog {
     let mut out = RunLog::default();
     let Ok(file) = File::open(path) else { return out };
-    for line in BufReader::with_capacity(64 * 1024, file).lines().map_while(Result::ok) {
+    let mut reader = BufReader::with_capacity(256 * 1024, file);
+    let mut buf: Vec<u8> = Vec::with_capacity(512);
+    loop {
+        buf.clear();
+        match reader.read_until(b'\n', &mut buf) {
+            Ok(0) | Err(_) => break,
+            Ok(_) => {}
+        }
+        let line = String::from_utf8_lossy(&buf);
         if line.contains(" ERROR ") || line.contains("DEVICE_REMOVED") || line.contains("device removed") {
             out.errors += 1;
         }
